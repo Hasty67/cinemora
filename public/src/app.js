@@ -1,22 +1,21 @@
 
 /* =========================================
    CINEMORA — APPLICATION ENGINE
-   Navigation, AI requests, projects and scenes
+   Staged AI Film Generation
 ========================================= */
 
 const API_URL = "/.netlify/functions/generate-film";
-
 const STORAGE_KEY = "cinemora_projects_v1";
 
 let currentFilm = null;
 let savedProjects = loadProjects();
+let generationInProgress = false;
 
 // =========================================
 // 1. DOM ELEMENTS
 // =========================================
 
 const filmForm = document.getElementById("film-form");
-const promptInput = document.getElementById("film-prompt");
 const generateButton = document.getElementById("generate-button");
 
 const previewVisual = document.getElementById("preview-visual");
@@ -114,23 +113,70 @@ function setPreview(message, status = "WAITING") {
 }
 
 function setLoading(loading) {
+  generationInProgress = loading;
   generateButton.disabled = loading;
 
   generateButton.innerHTML = loading
     ? "<span>✦</span> CREATING YOUR FILM... <span>◌</span>"
     : "<span>✦</span> GENERATE MY FILM <span>→</span>";
+}
 
-  if (loading) {
-    setPreview("Your story is being developed.", "GENERATING");
-  }
+function updateProgress(message, status = "GENERATING") {
+  previewStatus.textContent = status;
+
+  previewVisual.innerHTML = `
+    <div class="preview-symbol">✦</div>
+    <h3>${escapeHTML(message)}</h3>
+    <p>CINEMORA is working on your screenplay.</p>
+  `;
 }
 
 // =========================================
-// 5. FILM FORM
+// 5. API HELPER
+// =========================================
+
+async function apiRequest(payload) {
+  const response = await fetch(API_URL, {
+    method: "POST",
+
+    headers: {
+      "Content-Type": "application/json"
+    },
+
+    body: JSON.stringify(payload)
+  });
+
+  const rawText = await response.text();
+
+  let result;
+
+  try {
+    result = JSON.parse(rawText);
+  } catch {
+    throw new Error(
+      response.status === 504
+        ? "The AI stage took too long. Please try again."
+        : "The server returned an invalid response. Please retry."
+    );
+  }
+
+  if (!response.ok) {
+    throw new Error(
+      result.error || "The AI request failed."
+    );
+  }
+
+  return result;
+}
+
+// =========================================
+// 6. FILM FORM
 // =========================================
 
 filmForm.addEventListener("submit", async event => {
   event.preventDefault();
+
+  if (generationInProgress) return;
 
   const formData = new FormData(filmForm);
 
@@ -157,42 +203,72 @@ filmForm.addEventListener("submit", async event => {
 });
 
 // =========================================
-// 6. REAL AI GENERATION REQUEST
+// 7. STAGED FILM GENERATION
 // =========================================
 
 async function generateFilm(filmRequest) {
   setLoading(true);
-
   resultsSection.hidden = true;
 
   try {
-    const response = await fetch(API_URL, {
-      method: "POST",
+    // STAGE 1: CREATE FILM OUTLINE
 
-      headers: {
-        "Content-Type": "application/json"
-      },
+    updateProgress(
+      "Developing your film concept...",
+      "STAGE 1 OF 2"
+    );
 
-      body: JSON.stringify({
-        action: "generate-film",
-        ...filmRequest
-      })
+    const outlineResult = await apiRequest({
+      action: "generate-outline",
+      ...filmRequest
     });
 
-    const result = await response.json();
+    const outline = outlineResult.outline;
+    const totalScenes = outlineResult.totalScenes;
 
-    if (!response.ok) {
-      throw new Error(
-        result.error || "Film generation failed."
+    if (
+      !outline ||
+      !Array.isArray(outline.scenePlan) ||
+      !Array.isArray(outline.characters)
+    ) {
+      throw new Error("The film outline was incomplete.");
+    }
+
+    // STAGE 2: GENERATE EACH SCENE
+
+    const generatedScenes = [];
+
+    for (let i = 0; i < totalScenes; i++) {
+      updateProgress(
+        `Writing scene ${i + 1} of ${totalScenes}...`,
+        `SCENE ${i + 1} OF ${totalScenes}`
       );
+
+      const sceneResult = await apiRequest({
+        action: "generate-scene",
+        outline,
+        sceneIndex: i,
+        totalScenes,
+        settings: filmRequest,
+        previousScenes: generatedScenes
+      });
+
+      if (!sceneResult.scene) {
+        throw new Error(`Scene ${i + 1} could not be generated.`);
+      }
+
+      generatedScenes.push(sceneResult.scene);
     }
 
-    if (!result.film) {
-      throw new Error("The AI returned an incomplete film.");
-    }
+    // ASSEMBLE THE COMPLETE FILM
 
     currentFilm = {
-      ...result.film,
+      title: outline.title,
+      tagline: outline.tagline || "",
+      logline: outline.logline || "",
+      synopsis: outline.synopsis || "",
+      characters: outline.characters,
+      scenes: generatedScenes,
       settings: filmRequest,
       updatedAt: new Date().toISOString()
     };
@@ -203,8 +279,8 @@ async function generateFilm(filmRequest) {
 
     previewVisual.innerHTML = `
       <div class="preview-symbol">✦</div>
-      <h3>${escapeHTML(currentFilm.title || "Your film")}</h3>
-      <p>Your screenplay has been generated. Explore your scenes below.</p>
+      <h3>${escapeHTML(currentFilm.title)}</h3>
+      <p>Your complete screenplay is ready. Explore your scenes below.</p>
     `;
 
     resultsSection.hidden = false;
@@ -217,7 +293,10 @@ async function generateFilm(filmRequest) {
   } catch (error) {
     console.error("CINEMORA generation error:", error);
 
-    setPreview("We couldn't generate your film yet.", "ERROR");
+    setPreview(
+      "We couldn't complete your film yet.",
+      "ERROR"
+    );
 
     alert(
       error.message ||
@@ -230,7 +309,7 @@ async function generateFilm(filmRequest) {
 }
 
 // =========================================
-// 7. RENDER COMPLETE FILM
+// 8. RENDER COMPLETE FILM
 // =========================================
 
 function renderFilm(film) {
@@ -255,7 +334,7 @@ function renderFilm(film) {
 }
 
 // =========================================
-// 8. RENDER CHARACTERS
+// 9. RENDER CHARACTERS
 // =========================================
 
 function renderCharacters(characters) {
@@ -269,9 +348,7 @@ function renderCharacters(characters) {
     <article class="character-card">
       <strong>${escapeHTML(character.name || `Character ${index + 1}`)}</strong>
 
-      <p>
-        ${escapeHTML(character.description || character.profile || "")}
-      </p>
+      <p>${escapeHTML(character.description || "")}</p>
 
       ${
         character.appearance
@@ -283,7 +360,7 @@ function renderCharacters(characters) {
 }
 
 // =========================================
-// 9. RENDER SCENES
+// 10. RENDER SCENES
 // =========================================
 
 function renderScenes(scenes) {
@@ -302,9 +379,7 @@ function renderScenes(scenes) {
         Scene ${index + 1}: ${escapeHTML(scene.title || "Untitled Scene")}
       </h4>
 
-      <p>
-        ${escapeHTML(scene.description || scene.action || "")}
-      </p>
+      <p>${escapeHTML(scene.description || "")}</p>
 
       ${
         scene.dialogue
@@ -355,7 +430,7 @@ function renderScenes(scenes) {
 }
 
 // =========================================
-// 10. IMPROVE INDIVIDUAL SCENES
+// 11. IMPROVE INDIVIDUAL SCENES
 // =========================================
 
 scenesList.addEventListener("click", async event => {
@@ -364,7 +439,6 @@ scenesList.addEventListener("click", async event => {
   if (!button || !currentFilm) return;
 
   const sceneIndex = Number(button.dataset.sceneIndex);
-
   const scene = currentFilm.scenes[sceneIndex];
 
   if (!scene) return;
@@ -380,40 +454,25 @@ scenesList.addEventListener("click", async event => {
   button.textContent = "Improving...";
 
   try {
-    const response = await fetch(API_URL, {
-      method: "POST",
+    const result = await apiRequest({
+      action: "improve-scene",
 
-      headers: {
-        "Content-Type": "application/json"
+      film: {
+        title: currentFilm.title,
+        genre: currentFilm.settings?.genre,
+        characters: currentFilm.characters
       },
 
-      body: JSON.stringify({
-        action: "improve-scene",
-        film: {
-          title: currentFilm.title,
-          genre: currentFilm.settings?.genre,
-          characters: currentFilm.characters
-        },
-        scene,
-        sceneIndex,
-        instruction: instruction.trim()
-      })
+      scene,
+      sceneIndex,
+      instruction: instruction.trim()
     });
-
-    const result = await response.json();
-
-    if (!response.ok) {
-      throw new Error(
-        result.error || "Scene improvement failed."
-      );
-    }
 
     if (!result.scene) {
       throw new Error("The improved scene was not returned.");
     }
 
     currentFilm.scenes[sceneIndex] = result.scene;
-
     currentFilm.updatedAt = new Date().toISOString();
 
     renderScenes(currentFilm.scenes);
@@ -428,7 +487,7 @@ scenesList.addEventListener("click", async event => {
 });
 
 // =========================================
-// 11. PROJECT STORAGE
+// 12. PROJECT STORAGE
 // =========================================
 
 function loadProjects() {
@@ -494,16 +553,16 @@ saveButton.addEventListener("click", () => {
 });
 
 // =========================================
-// 12. PROJECT LIBRARY
+// 13. PROJECT LIBRARY
 // =========================================
 
 function renderProjects() {
   const projectsPage = document.getElementById("projects-page");
-
   const emptyState = projectsPage.querySelector(".empty-state");
 
   if (!savedProjects.length) {
     emptyState.style.display = "flex";
+
     emptyState.innerHTML = `
       <span>▤</span>
       <h2>Your library awaits.</h2>
@@ -536,13 +595,9 @@ function renderProjects() {
 
       <strong>${escapeHTML(project.title || "Untitled Film")}</strong>
 
-      <p>
-        ${escapeHTML(project.logline || "No synopsis available.")}
-      </p>
+      <p>${escapeHTML(project.logline || "No synopsis available.")}</p>
 
-      <p>
-        ${escapeHTML(project.settings?.genre || "Film")}
-      </p>
+      <p>${escapeHTML(project.settings?.genre || "Film")}</p>
 
       <button
         class="secondary-button open-project-button"
@@ -565,20 +620,15 @@ function renderProjects() {
 }
 
 // =========================================
-// 13. PROJECT LIBRARY ACTIONS
+// 14. PROJECT LIBRARY ACTIONS
 // =========================================
 
 document.getElementById("projects-page").addEventListener(
   "click",
   event => {
 
-    const openButton = event.target.closest(
-      ".open-project-button"
-    );
-
-    const deleteButton = event.target.closest(
-      ".delete-project-button"
-    );
+    const openButton = event.target.closest(".open-project-button");
+    const deleteButton = event.target.closest(".delete-project-button");
 
     if (openButton) {
       const project = savedProjects.find(
@@ -590,7 +640,6 @@ document.getElementById("projects-page").addEventListener(
       currentFilm = project;
 
       renderFilm(currentFilm);
-
       resultsSection.hidden = false;
 
       openPage("studio");
@@ -616,7 +665,7 @@ document.getElementById("projects-page").addEventListener(
 );
 
 // =========================================
-// 14. ACCOUNT PLACEHOLDER
+// 15. ACCOUNT PLACEHOLDERS
 // =========================================
 
 document.getElementById("account-button").addEventListener(
@@ -638,7 +687,7 @@ document.getElementById("profile-button").addEventListener(
 );
 
 // =========================================
-// 15. INITIALIZE APPLICATION
+// 16. INITIALIZE
 // =========================================
 
 setPreview("Your next film starts here.", "WAITING");
