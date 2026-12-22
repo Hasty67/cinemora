@@ -5,6 +5,7 @@
 ========================================= */
 
 const OPENROUTER_API_KEY = process.env.OPENROUTER_API_KEY;
+console.log("OpenRouter key loaded:", Boolean(OPENROUTER_API_KEY));
 const OPENROUTER_MODEL =
   process.env.OPENROUTER_MODEL || "openrouter/free";
 
