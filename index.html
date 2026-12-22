@@ -1,0 +1,317 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#090909">
+  <meta name="description" content="CINEMORA — Turn your imagination into cinema with AI.">
+
+  <title>CINEMORA — AI Film Studio</title>
+
+  <link rel="stylesheet" href="/src/style.css">
+</head>
+
+<body>
+
+  <div class="app-shell">
+
+    <!-- SIDEBAR -->
+    <aside class="sidebar">
+
+      <a href="#" class="brand">
+        <span class="brand-icon">C</span>
+        <span>CINEMORA</span>
+      </a>
+
+      <p class="sidebar-label">WORKSPACE</p>
+
+      <nav class="main-nav">
+        <button class="nav-item active" data-page="studio">
+          <span>✦</span> Create a Film
+        </button>
+
+        <button class="nav-item" data-page="projects">
+          <span>▤</span> My Projects
+        </button>
+
+        <button class="nav-item" data-page="editor">
+          <span>▣</span> Film Editor
+        </button>
+      </nav>
+
+      <div class="sidebar-bottom">
+        <div class="plan-card">
+          <span class="plan-icon">✧</span>
+          <strong>Free Studio</strong>
+          <p>Your creative journey starts here.</p>
+        </div>
+
+        <button class="nav-item" id="account-button">
+          <span>◉</span> My Account
+        </button>
+      </div>
+
+    </aside>
+
+    <!-- MAIN APPLICATION -->
+    <main class="main-content">
+
+      <header class="topbar">
+        <div>
+          <span class="workspace-label">YOUR CREATIVE SPACE</span>
+          <p class="breadcrumb">Studio / <strong>Create a Film</strong></p>
+        </div>
+
+        <div class="topbar-actions">
+          <span class="status-indicator">● Studio Online</span>
+          <button class="profile-button" id="profile-button">S</button>
+        </div>
+      </header>
+
+      <!-- STUDIO PAGE -->
+      <section class="page active" id="studio-page">
+
+        <div class="welcome-section">
+          <span class="eyebrow">THE FUTURE OF FILMMAKING</span>
+
+          <h1>Your imagination.<br>
+            <span>Your cinema.</span>
+          </h1>
+
+          <p>
+            Create original films from a single idea.
+            Let AI develop your story, characters and scenes.
+            Then make every detail your own.
+          </p>
+        </div>
+
+        <div class="creation-layout">
+
+          <!-- FILM CREATION FORM -->
+          <section class="creation-panel">
+
+            <div class="panel-heading">
+              <div>
+                <span class="step-label">01 — YOUR STORY</span>
+                <h2>Start creating</h2>
+              </div>
+
+              <span class="sparkle">✦</span>
+            </div>
+
+            <form id="film-form">
+
+              <label for="film-prompt">What is your film about?</label>
+
+              <textarea
+                id="film-prompt"
+                name="prompt"
+                placeholder="Describe your idea... For example: A young woman discovers a mysterious door that appears only at midnight."
+                required
+                minlength="10"
+                maxlength="3000"
+              ></textarea>
+
+              <div class="field-row">
+
+                <div class="field-group">
+                  <label for="genre">Film genre</label>
+
+                  <select id="genre" name="genre">
+                    <option value="Drama">Drama</option>
+                    <option value="Action">Action</option>
+                    <option value="Horror">Horror</option>
+                    <option value="Thriller">Thriller</option>
+                    <option value="Romance">Romance</option>
+                    <option value="Science Fiction">Science Fiction</option>
+                    <option value="Fantasy">Fantasy</option>
+                    <option value="Comedy">Comedy</option>
+                    <option value="Documentary">Documentary</option>
+                    <option value="Adventure">Adventure</option>
+                    <option value="Animation">Animation</option>
+                  </select>
+                </div>
+
+                <div class="field-group">
+                  <label for="visual-style">Visual style</label>
+
+                  <select id="visual-style" name="visualStyle">
+                    <option value="Cinematic Realism">Cinematic Realism</option>
+                    <option value="Anime">Anime</option>
+                    <option value="3D Animation">3D Animation</option>
+                    <option value="Fantasy Cinematic">Fantasy Cinematic</option>
+                    <option value="Documentary">Documentary</option>
+                    <option value="Vintage Film">Vintage Film</option>
+                    <option value="Photorealistic">Photorealistic</option>
+                  </select>
+                </div>
+
+              </div>
+
+              <div class="field-row">
+
+                <div class="field-group">
+                  <label for="duration">Film duration</label>
+
+                  <select id="duration" name="duration">
+                    <option value="1 minute">1 minute</option>
+                    <option value="2 minutes" selected>2 minutes</option>
+                    <option value="5 minutes">5 minutes</option>
+                    <option value="10 minutes">10 minutes</option>
+                    <option value="15 minutes">15 minutes</option>
+                    <option value="30 minutes">30 minutes</option>
+                  </select>
+                </div>
+
+                <div class="field-group">
+                  <label for="format">Video format</label>
+
+                  <select id="format" name="format">
+                    <option value="16:9">16:9 — YouTube / Cinema</option>
+                    <option value="9:16">9:16 — TikTok / Reels</option>
+                    <option value="1:1">1:1 — Square</option>
+                    <option value="2.39:1">2.39:1 — Widescreen Cinema</option>
+                  </select>
+                </div>
+
+              </div>
+
+              <div class="advanced-options">
+                <label for="extra-details">Additional creative direction (optional)</label>
+
+                <textarea
+                  id="extra-details"
+                  name="extraDetails"
+                  placeholder="Describe the mood, setting, characters or anything else you want..."
+                  rows="3"
+                  maxlength="2000"
+                ></textarea>
+              </div>
+
+              <button type="submit" class="generate-button" id="generate-button">
+                <span>✦</span>
+                GENERATE MY FILM
+                <span>→</span>
+              </button>
+
+              <p class="form-note">
+                Your complete screenplay will be generated first.
+                You can improve individual scenes afterwards.
+              </p>
+
+            </form>
+
+          </section>
+
+          <!-- PREVIEW PANEL -->
+          <aside class="preview-panel">
+
+            <div class="preview-heading">
+              <span class="step-label">02 — YOUR CREATION</span>
+              <span class="preview-status" id="preview-status">WAITING</span>
+            </div>
+
+            <div class="preview-visual" id="preview-visual">
+              <div class="preview-symbol">✧</div>
+              <h3>Your next film<br>starts here.</h3>
+              <p>Your generated screenplay and scenes will appear here.</p>
+            </div>
+
+            <div class="preview-footer">
+              <div>
+                <span class="mini-label">STUDIO</span>
+                <strong>CINEMORA AI</strong>
+              </div>
+
+              <span class="preview-version">VERSION 1.0</span>
+            </div>
+
+          </aside>
+
+        </div>
+
+        <!-- GENERATED FILM -->
+        <section class="results-section" id="results-section" hidden>
+
+          <div class="results-heading">
+            <div>
+              <span class="step-label">03 — YOUR FILM</span>
+              <h2 id="film-title">Your film</h2>
+              <p id="film-logline"></p>
+            </div>
+
+            <button class="secondary-button" id="save-project">
+              Save Project
+            </button>
+          </div>
+
+          <div class="film-details" id="film-details"></div>
+
+          <div class="characters-section">
+            <h3>Characters</h3>
+            <div id="characters-list"></div>
+          </div>
+
+          <div class="scenes-section">
+            <div class="scenes-heading">
+              <h3>Your complete screenplay</h3>
+              <span id="scene-count"></span>
+            </div>
+
+            <div id="scenes-list"></div>
+          </div>
+
+        </section>
+
+      </section>
+
+      <!-- PROJECTS PAGE -->
+      <section class="page" id="projects-page">
+        <div class="page-heading">
+          <span class="eyebrow">YOUR CREATIVE LIBRARY</span>
+          <h1>My Projects</h1>
+          <p>Your saved films and screenplays will live here.</p>
+        </div>
+
+        <div class="empty-state">
+          <span>▤</span>
+          <h2>Your library awaits.</h2>
+          <p>Create your first film to get started.</p>
+          <button class="secondary-button" data-go-studio>
+            Create a Film
+          </button>
+        </div>
+      </section>
+
+      <!-- EDITOR PAGE -->
+      <section class="page" id="editor-page">
+        <div class="page-heading">
+          <span class="eyebrow">POST-PRODUCTION</span>
+          <h1>Film Editor</h1>
+          <p>Arrange your generated scenes and prepare your final movie.</p>
+        </div>
+
+        <div class="empty-state">
+          <span>▣</span>
+          <h2>Your editing room is ready.</h2>
+          <p>Generate a film first to begin editing.</p>
+          <button class="secondary-button" data-go-studio>
+            Start Creating
+          </button>
+        </div>
+      </section>
+
+      <footer class="app-footer">
+        <span>CINEMORA © 2026</span>
+        <span>MADE FOR IMAGINATION.</span>
+      </footer>
+
+    </main>
+
+  </div>
+
+  <script type="module" src="/src/app.js"></script>
+
+</body>
+</html>
