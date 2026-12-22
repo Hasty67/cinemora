@@ -4,9 +4,7 @@
    Background AI Film Generation
 ========================================= */
 
-const API_URL = "/.netlify/functions/generate-film";
-const BACKGROUND_URL = "/.netlify/functions/generate-film-background";
-const STATUS_URL = "/.netlify/functions/film-status";
+const API_URL = "/api/generate-film";
 const STORAGE_KEY = "cinemora_projects_v1";
 
 let currentFilm = null;
@@ -223,8 +221,9 @@ filmForm.addEventListener("submit", async event => {
   await generateFilm(filmRequest);
 });
 
+
 // =========================================
-// 8. BACKGROUND FILM GENERATION
+// 8. CLOUDFLARE FILM GENERATION
 // =========================================
 
 async function generateFilm(filmRequest) {
@@ -232,35 +231,42 @@ async function generateFilm(filmRequest) {
   resultsSection.hidden = true;
 
   try {
-    updateProgress("Preparing your film project...", "STARTING");
+    updateProgress("Creating your film outline...", "AI DIRECTOR");
 
-    const jobId = crypto.randomUUID();
-
-    const response = await fetch(BACKGROUND_URL, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        jobId,
-        payload: filmRequest
-      })
+    // STEP 1: Generate complete film outline
+    const outlineResult = await apiRequest(API_URL, {
+      ...filmRequest,
+      action: "generate-outline"
     });
 
-    if (!response.ok) {
-      const message = await response.text();
-      throw new Error(message || "Could not start film generation.");
+    const outline = outlineResult.outline;
+    const totalScenes = outlineResult.totalScenes;
+    const scenes = [];
+
+    // STEP 2: Generate every scene individually
+    for (let i = 0; i < totalScenes; i++) {
+      updateProgress(
+        `Developing scene ${i + 1} of ${totalScenes}...`,
+        `SCENE ${i + 1}/${totalScenes}`
+      );
+
+      const result = await apiRequest(API_URL, {
+        action: "generate-scene",
+        outline,
+        sceneIndex: i,
+        totalScenes,
+        settings: filmRequest,
+        previousScenes: scenes
+      });
+
+      scenes.push(result.scene);
     }
 
-    updateProgress("Your film is being developed...", "AI ENGINE RUNNING");
-
-    const film = await waitForFilm(jobId);
-
-    if (!film || !Array.isArray(film.scenes)) {
-      throw new Error("The AI returned an incomplete film.");
-    }
-
+    // STEP 3: Assemble complete screenplay
     currentFilm = {
-      ...film,
-      settings: film.settings || filmRequest,
+      ...outline,
+      scenes,
+      settings: filmRequest,
       updatedAt: new Date().toISOString()
     };
 
@@ -285,12 +291,13 @@ async function generateFilm(filmRequest) {
     console.error("CINEMORA generation error:", error);
 
     setPreview("We couldn't complete your film yet.", "ERROR");
-    alert(error.message || "Something went wrong. Please try again.");
+    alert(error.message || "Film generation failed.");
 
   } finally {
     setLoading(false);
   }
 }
+
 
 // =========================================
 // 9. RENDER COMPLETE FILM
