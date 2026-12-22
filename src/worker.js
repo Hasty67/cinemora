@@ -1,0 +1,386 @@
+
+/* =========================================
+   CINEMORA — CLOUDFLARE AI FILM ENGINE
+   OpenRouter secure backend
+========================================= */
+
+const OPENROUTER_URL =
+  "https://openrouter.ai/api/v1/chat/completions";
+
+const SCENE_COUNTS = {
+  "1 minute": 3,
+  "2 minutes": 4,
+  "5 minutes": 6,
+  "10 minutes": 8,
+  "15 minutes": 10,
+  "30 minutes": 12
+};
+
+function json(data, status = 200) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      "Content-Type": "application/json",
+      "Cache-Control": "no-store"
+    }
+  });
+}
+
+async function callAI(env, system, prompt, maxTokens = 1500) {
+  if (!env.OPENROUTER_API_KEY) {
+    throw new Error("AI service is not configured.");
+  }
+
+  const response = await fetch(OPENROUTER_URL, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${env.OPENROUTER_API_KEY}`,
+      "Content-Type": "application/json",
+      "X-Title": "CINEMORA AI Film Studio"
+    },
+    body: JSON.stringify({
+      model:
+        env.OPENROUTER_MODEL ||
+        "nvidia/nemotron-3.5-lightning:free",
+      messages: [
+        { role: "system", content: system },
+        { role: "user", content: prompt }
+      ],
+      temperature: 0.7,
+      max_tokens: maxTokens
+    }),
+    signal: AbortSignal.timeout(25000)
+  });
+
+  const raw = await response.text();
+  let result;
+
+  try {
+    result = JSON.parse(raw);
+  } catch {
+    throw new Error("The AI provider returned an unreadable response.");
+  }
+
+  if (!response.ok) {
+    if (response.status === 401) {
+      throw new Error("The OpenRouter API key is invalid.");
+    }
+    if (response.status === 429) {
+      throw new Error("The AI free usage limit has been reached.");
+    }
+    if (response.status === 402) {
+      throw new Error("The AI provider requires credits.");
+    }
+    throw new Error(
+      result.error?.message || "The AI service failed."
+    );
+  }
+
+  const content = result.choices?.[0]?.message?.content;
+
+  let text = typeof content === "string"
+    ? content.trim()
+    : Array.isArray(content)
+      ? content.map(part => part.text || "").join("").trim()
+      : "";
+
+  if (!text) {
+    throw new Error("The AI returned an empty response.");
+  }
+
+  text = text
+    .replace(/^```json\s*/i, "")
+    .replace(/^```\s*/i, "")
+    .replace(/\s*```$/, "")
+    .trim();
+
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error("The AI returned incomplete JSON.");
+  }
+}
+
+function validateFilm(body) {
+  if (!body || typeof body.prompt !== "string") {
+    return "Please provide a film idea.";
+  }
+
+  if (body.prompt.trim().length < 10 ||
+      body.prompt.length > 3000) {
+    return "Your film idea must contain between 10 and 3000 characters.";
+  }
+
+  const genres = [
+    "Drama", "Action", "Horror", "Thriller",
+    "Romance", "Science Fiction", "Fantasy",
+    "Comedy", "Documentary", "Adventure", "Animation"
+  ];
+
+  const styles = [
+    "Cinematic Realism", "Anime", "3D Animation",
+    "Fantasy Cinematic", "Documentary",
+    "Vintage Film", "Photorealistic"
+  ];
+
+  if (!genres.includes(body.genre)) return "Invalid film genre.";
+  if (!styles.includes(body.visualStyle)) return "Invalid visual style.";
+  if (!SCENE_COUNTS[body.duration]) return "Invalid film duration.";
+  if (!["16:9", "9:16", "1:1", "2.39:1"].includes(body.format)) {
+    return "Invalid video format.";
+  }
+
+  if ((body.extraDetails || "").length > 2000) {
+    return "Additional directions are too long.";
+  }
+
+  return null;
+}
+
+async function generateOutline(body, env) {
+  const error = validateFilm(body);
+  if (error) return json({ error }, 400);
+
+  const totalScenes = SCENE_COUNTS[body.duration];
+
+  const system = `
+You are CINEMORA, an expert film director and screenwriter.
+
+Create the foundation for an original film.
+
+Return valid JSON only:
+{
+  "title": "Film title",
+  "tagline": "Film tagline",
+  "logline": "One sentence describing the story",
+  "synopsis": "Complete story summary including ending",
+  "characters": [
+    {
+      "name": "Character name",
+      "description": "Personality and role",
+      "appearance": "Consistent physical appearance"
+    }
+  ],
+  "scenePlan": [
+    {
+      "title": "Scene title",
+      "description": "What happens",
+      "purpose": "Why it matters",
+      "duration": "Approximate duration"
+    }
+  ]
+}
+
+Create exactly ${totalScenes} scenes.
+Establish a clear beginning, middle and ending.
+Keep character appearances consistent.
+Make the final scene resolve the main conflict.
+Do not write dialogue yet.
+Return JSON only.
+`;
+
+  const prompt = `
+FILM IDEA:
+${body.prompt.trim()}
+
+GENRE: ${body.genre}
+VISUAL STYLE: ${body.visualStyle}
+DURATION: ${body.duration}
+FORMAT: ${body.format}
+
+ADDITIONAL DIRECTION:
+${body.extraDetails || "Use your creative judgment."}
+`;
+
+  const outline = await callAI(env, system, prompt, 1500);
+
+  if (
+    !outline.title ||
+    !Array.isArray(outline.characters) ||
+    !Array.isArray(outline.scenePlan) ||
+    outline.scenePlan.length !== totalScenes
+  ) {
+    throw new Error("The AI returned an incomplete film outline.");
+  }
+
+  return json({ success: true, outline, totalScenes });
+}
+
+async function generateScene(body, env) {
+  const {
+    outline,
+    sceneIndex,
+    totalScenes,
+    settings,
+    previousScenes
+  } = body;
+
+  if (
+    !outline ||
+    !Array.isArray(outline.characters) ||
+    !Array.isArray(outline.scenePlan) ||
+    !Number.isInteger(sceneIndex) ||
+    !Number.isInteger(totalScenes) ||
+    sceneIndex < 0 ||
+    sceneIndex >= totalScenes ||
+    !outline.scenePlan[sceneIndex]
+  ) {
+    return json({ error: "Invalid scene-generation request." }, 400);
+  }
+
+  const system = `
+You are CINEMORA's professional screenwriter and cinematographer.
+
+Write exactly ONE complete screenplay scene.
+
+Return valid JSON:
+{
+  "title": "Scene title",
+  "description": "Detailed visual action",
+  "dialogue": "Natural dialogue with speaker names",
+  "camera": "Camera angles and movements",
+  "lighting": "Lighting and atmosphere",
+  "duration": "Approximate duration",
+  "videoPrompt": "Detailed standalone AI video prompt"
+}
+
+Preserve character appearances and personalities.
+Maintain continuity with previous scenes.
+Follow the supplied scene plan.
+Make dialogue natural and meaningful.
+Return JSON only.
+`;
+
+  const prompt = `
+FILM: ${outline.title}
+SYNOPSIS: ${outline.synopsis}
+
+GENRE: ${settings?.genre || "Drama"}
+VISUAL STYLE: ${settings?.visualStyle || "Cinematic Realism"}
+FORMAT: ${settings?.format || "16:9"}
+
+CHARACTERS:
+${JSON.stringify(outline.characters)}
+
+SCENE: ${sceneIndex + 1} of ${totalScenes}
+
+SCENE PLAN:
+${JSON.stringify(outline.scenePlan[sceneIndex])}
+
+PREVIOUS SCENES:
+${JSON.stringify(previousScenes || [])}
+
+Write this scene now.
+`;
+
+  const scene = await callAI(env, system, prompt, 1100);
+
+  if (!scene.title || !scene.description) {
+    throw new Error("The AI returned an incomplete scene.");
+  }
+
+  return json({ success: true, scene, sceneIndex });
+}
+
+async function improveScene(body, env) {
+  if (
+    !body.scene ||
+    typeof body.scene !== "object" ||
+    typeof body.instruction !== "string" ||
+    !body.instruction.trim() ||
+    body.instruction.length > 1000
+  ) {
+    return json({
+      error: "A scene and valid improvement instruction are required."
+    }, 400);
+  }
+
+  const system = `
+You are CINEMORA's professional scene editor.
+
+Improve only the supplied scene.
+
+Preserve the story, character identities,
+appearances, continuity, genre and visual style.
+
+Return valid JSON:
+{
+  "title": "Scene title",
+  "description": "Improved scene action",
+  "dialogue": "Improved dialogue",
+  "camera": "Camera directions",
+  "lighting": "Lighting directions",
+  "duration": "Approximate duration",
+  "videoPrompt": "Detailed standalone video prompt"
+}
+
+Do not return a complete screenplay.
+Return JSON only.
+`;
+
+  const prompt = `
+FILM: ${body.film?.title || "Untitled Film"}
+GENRE: ${body.film?.genre || "Not specified"}
+
+CHARACTERS:
+${JSON.stringify(body.film?.characters || [])}
+
+CURRENT SCENE:
+${JSON.stringify(body.scene)}
+
+IMPROVEMENT REQUEST:
+${body.instruction.trim()}
+`;
+
+  const scene = await callAI(env, system, prompt, 1100);
+
+  if (!scene.title || !scene.description) {
+    throw new Error("The improved scene is incomplete.");
+  }
+
+  return json({ success: true, scene });
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+
+    if (url.pathname.startsWith("/api/")) {
+      if (request.method !== "POST") {
+        return json({ error: "Method not allowed." }, 405);
+      }
+
+      if (url.pathname !== "/api/generate-film") {
+        return json({ error: "API route not found." }, 404);
+      }
+
+      try {
+        const body = await request.json();
+
+        switch (body.action) {
+          case "generate-outline":
+            return await generateOutline(body, env);
+
+          case "generate-scene":
+            return await generateScene(body, env);
+
+          case "improve-scene":
+            return await improveScene(body, env);
+
+          default:
+            return json({ error: "Unknown CINEMORA action." }, 400);
+        }
+      } catch (error) {
+        console.error("CINEMORA backend error:", error);
+
+        return json({
+          error: error.name === "TimeoutError"
+            ? "This AI stage took too long. Please retry."
+            : error.message || "Film generation failed."
+        }, error.name === "TimeoutError" ? 504 : 500);
+      }
+    }
+
+    return env.ASSETS.fetch(request);
+  }
+};
