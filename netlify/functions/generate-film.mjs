@@ -101,7 +101,7 @@ async function callAI(systemInstruction, userPrompt) {
   if (!OPENROUTER_API_KEY) {
     throw new Error("AI service is not configured yet.");
   }
-
+console.log("Sending request to OpenRouter...");
   const response = await fetch(OPENROUTER_URL, {
     method: "POST",
 
