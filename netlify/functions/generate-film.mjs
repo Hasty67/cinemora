@@ -1,16 +1,15 @@
 
 /* =========================================
    CINEMORA — SECURE AI FILM ENGINE
-   Gemini API + Netlify Functions
+   OpenRouter + Netlify Functions
 ========================================= */
 
-const GEMINI_MODEL =
-  process.env.GEMINI_MODEL || "gemini-3.8-flash";
+const OPENROUTER_API_KEY = process.env.OPENROUTER_API_KEY;
+const OPENROUTER_MODEL =
+  process.env.OPENROUTER_MODEL || "openrouter/free";
 
-const GEMINI_API_KEY = process.env.GEMINI_API_KEY;
-
-const GEMINI_URL =
-  `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`;
+const OPENROUTER_URL =
+  "https://openrouter.ai/api/v1/chat/completions";
 
 const JSON_HEADERS = {
   "Content-Type": "application/json"
@@ -47,43 +46,24 @@ function validateFilmRequest(body) {
   }
 
   const allowedGenres = [
-    "Drama",
-    "Action",
-    "Horror",
-    "Thriller",
-    "Romance",
-    "Science Fiction",
-    "Fantasy",
-    "Comedy",
-    "Documentary",
-    "Adventure",
-    "Animation"
+    "Drama", "Action", "Horror", "Thriller",
+    "Romance", "Science Fiction", "Fantasy",
+    "Comedy", "Documentary", "Adventure", "Animation"
   ];
 
   const allowedStyles = [
-    "Cinematic Realism",
-    "Anime",
-    "3D Animation",
-    "Fantasy Cinematic",
-    "Documentary",
-    "Vintage Film",
-    "Photorealistic"
+    "Cinematic Realism", "Anime", "3D Animation",
+    "Fantasy Cinematic", "Documentary",
+    "Vintage Film", "Photorealistic"
   ];
 
   const allowedDurations = [
-    "1 minute",
-    "2 minutes",
-    "5 minutes",
-    "10 minutes",
-    "15 minutes",
-    "30 minutes"
+    "1 minute", "2 minutes", "5 minutes",
+    "10 minutes", "15 minutes", "30 minutes"
   ];
 
   const allowedFormats = [
-    "16:9",
-    "9:16",
-    "1:1",
-    "2.39:1"
+    "16:9", "9:16", "1:1", "2.39:1"
   ];
 
   if (!allowedGenres.includes(body.genre)) {
@@ -113,46 +93,42 @@ function validateFilmRequest(body) {
 }
 
 // =========================================
-// 3. CALL GEMINI
+// 3. CALL OPENROUTER
 // =========================================
 
-async function callGemini(systemInstruction, userPrompt) {
-  if (!GEMINI_API_KEY) {
+async function callAI(systemInstruction, userPrompt) {
+  if (!OPENROUTER_API_KEY) {
     throw new Error("AI service is not configured yet.");
   }
 
-  const response = await fetch(GEMINI_URL, {
+  const response = await fetch(OPENROUTER_URL, {
     method: "POST",
 
     headers: {
+      "Authorization": `Bearer ${OPENROUTER_API_KEY}`,
       "Content-Type": "application/json",
-      "x-goog-api-key": GEMINI_API_KEY
+      "X-Title": "CINEMORA AI Film Studio"
     },
 
     body: JSON.stringify({
-      systemInstruction: {
-        parts: [
-          {
-            text: systemInstruction
-          }
-        ]
-      },
+      model: OPENROUTER_MODEL,
 
-      contents: [
+      messages: [
+        {
+          role: "system",
+          content: systemInstruction
+        },
         {
           role: "user",
-          parts: [
-            {
-              text: userPrompt
-            }
-          ]
+          content: userPrompt
         }
       ],
 
-      generationConfig: {
-        temperature: 0.8,
-        maxOutputTokens: 8192,
-        responseMimeType: "application/json"
+      temperature: 0.8,
+      max_tokens: 8192,
+
+      response_format: {
+        type: "json_object"
       }
     }),
 
@@ -163,21 +139,44 @@ async function callGemini(systemInstruction, userPrompt) {
 
   if (!response.ok) {
     console.error(
-      "Gemini provider error:",
+      "OpenRouter provider error:",
       response.status,
       result?.error?.message || "Unknown provider error"
     );
 
+    if (response.status === 401) {
+      throw new Error("OpenRouter API key is invalid. Check your Netlify environment variable.");
+    }
+
+    if (response.status === 429) {
+      throw new Error("The free AI usage limit has been reached. Please try again later.");
+    }
+
+    if (response.status === 402) {
+      throw new Error("The AI provider requires credits or cannot process this free request.");
+    }
+
     throw new Error(
-      response.status === 429
-        ? "The AI service has reached its usage limit. Please try again later."
-        : "The AI service could not complete your request. Please try again."
+      "The AI service could not complete your request. Please try again."
     );
   }
 
-  const text = result.candidates?.[0]?.content?.parts
-    ?.map(part => part.text || "")
-    .join("")
+  const content = result.choices?.[0]?.message?.content;
+
+  if (!content) {
+    throw new Error("The AI returned an empty response.");
+  }
+
+  let text = typeof content === "string"
+    ? content.trim()
+    : Array.isArray(content)
+      ? content.map(part => part.text || "").join("").trim()
+      : "";
+
+  text = text
+    .replace(/^```json\s*/i, "")
+    .replace(/^```\s*/i, "")
+    .replace(/\s*```$/, "")
     .trim();
 
   if (!text) {
@@ -199,18 +198,15 @@ async function generateFilm(body) {
   const validationError = validateFilmRequest(body);
 
   if (validationError) {
-    return respond(400, {
-      error: validationError
-    });
+    return respond(400, { error: validationError });
   }
 
   const systemInstruction = `
 You are CINEMORA, an expert AI film director,
 screenwriter, cinematographer and visual storyteller.
 
-Your job is to transform a user's idea into a
-complete, original, professionally structured film
-screenplay package.
+Transform the user's idea into a complete,
+original and professionally structured screenplay.
 
 IMPORTANT RULES:
 
@@ -220,13 +216,12 @@ IMPORTANT RULES:
 4. Maintain consistent character identities and appearances.
 5. Make dialogue natural and meaningful.
 6. Give every scene a clear cinematic purpose.
-7. Write visual prompts that can later be used by
-   AI video generation systems.
+7. Write visual prompts for future AI video generation.
 8. Respect the requested genre and visual style.
-9. Match the requested approximate film duration.
+9. Match the approximate requested film duration.
 10. Make the output understandable to beginner filmmakers.
-11. Do not include explanations outside the JSON.
-12. Return valid JSON only.
+11. Return valid JSON only.
+12. Do not include explanations outside the JSON.
 
 RETURN THIS JSON STRUCTURE:
 
@@ -294,10 +289,7 @@ ${(body.extraDetails || "Use your creative judgment.").trim()}
 Create the complete screenplay package now.
 `;
 
-  const film = await callGemini(
-    systemInstruction,
-    userPrompt
-  );
+  const film = await callAI(systemInstruction, userPrompt);
 
   if (
     !film.title ||
@@ -345,7 +337,7 @@ Preserve:
 - The film's core story
 - Character identities and appearances
 - Continuity with surrounding events
-- The original genre and visual style
+- Original genre and visual style
 
 Improve the scene according to the user's instruction.
 
@@ -384,10 +376,7 @@ ${body.instruction.trim()}
 Improve this scene while preserving continuity.
 `;
 
-  const scene = await callGemini(
-    systemInstruction,
-    userPrompt
-  );
+  const scene = await callAI(systemInstruction, userPrompt);
 
   if (!scene.title || !scene.description) {
     throw new Error("The improved scene is incomplete.");
@@ -433,7 +422,15 @@ export default async function handler(request) {
         ? error.message
         : error.message === "The AI returned an empty response."
           ? error.message
-          : "Something went wrong while processing your film. Please try again."
+          : error.message === "The AI returned an invalid screenplay format. Please retry."
+            ? error.message
+            : error.message === "OpenRouter API key is invalid. Check your Netlify environment variable."
+              ? error.message
+              : error.message === "The free AI usage limit has been reached. Please try again later."
+                ? error.message
+                : error.message === "The AI provider requires credits or cannot process this free request."
+                  ? error.message
+                  : "Something went wrong while processing your film. Please try again."
     });
   }
 }
