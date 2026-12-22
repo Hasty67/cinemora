@@ -2,12 +2,14 @@
 /* =========================================
    CINEMORA — SECURE AI FILM ENGINE
    OpenRouter + Netlify Functions
+   Staged screenplay generation
 ========================================= */
 
 const OPENROUTER_API_KEY = process.env.OPENROUTER_API_KEY;
-console.log("OpenRouter key loaded:", Boolean(OPENROUTER_API_KEY));
+
 const OPENROUTER_MODEL =
- process.env.OPENROUTER_MODEL || "nvidia/nemotron-3.5-lightning:free";
+  process.env.OPENROUTER_MODEL ||
+  "nvidia/nemotron-3.5-lightning:free";
 
 const OPENROUTER_URL =
   "https://openrouter.ai/api/v1/chat/completions";
@@ -28,7 +30,7 @@ function respond(status, data) {
 }
 
 // =========================================
-// 2. VALIDATE INPUT
+// 2. VALIDATE FILM REQUEST
 // =========================================
 
 function validateFilmRequest(body) {
@@ -93,17 +95,16 @@ function validateFilmRequest(body) {
   return null;
 }
 
-
 // =========================================
-// 3. CALL OPENROUTER
+// 3. AI REQUEST
 // =========================================
 
-async function callAI(systemInstruction, userPrompt) {
+async function callAI(systemInstruction, userPrompt, maxTokens = 1200) {
   if (!OPENROUTER_API_KEY) {
     throw new Error("AI service is not configured yet.");
   }
 
-  console.log("Sending request to OpenRouter...");
+  console.log("Sending staged request to OpenRouter...");
 
   const response = await fetch(OPENROUTER_URL, {
     method: "POST",
@@ -128,20 +129,33 @@ async function callAI(systemInstruction, userPrompt) {
         }
       ],
 
-      temperature: 0.8,
-      max_tokens: 2500
+      temperature: 0.7,
+      max_tokens: maxTokens
     }),
 
-    signal: AbortSignal.timeout(20000)
+    signal: AbortSignal.timeout(25000)
   });
 
-  const result = await response.json();
+  const rawResponse = await response.text();
+
+  let result;
+
+  try {
+    result = JSON.parse(rawResponse);
+  } catch {
+    throw new Error(
+      "The AI provider returned an unreadable response. Please retry."
+    );
+  }
 
   if (!response.ok) {
+    const providerMessage =
+      result?.error?.message || "Unknown provider error";
+
     console.error(
-      "OpenRouter provider error:",
+      "OpenRouter error:",
       response.status,
-      result?.error?.message || "Unknown provider error"
+      providerMessage
     );
 
     if (response.status === 401) {
@@ -156,16 +170,10 @@ async function callAI(systemInstruction, userPrompt) {
       throw new Error("The AI provider requires credits or cannot process this free request.");
     }
 
-    throw new Error(
-      "The AI service could not complete your request. Please try again."
-    );
+    throw new Error("The AI service could not complete this stage. Please retry.");
   }
 
   const content = result.choices?.[0]?.message?.content;
-
-  if (!content) {
-    throw new Error("The AI returned an empty response.");
-  }
 
   let text = typeof content === "string"
     ? content.trim()
@@ -173,102 +181,100 @@ async function callAI(systemInstruction, userPrompt) {
       ? content.map(part => part.text || "").join("").trim()
       : "";
 
+  if (!text) {
+    throw new Error("The AI returned an empty response.");
+  }
+
   text = text
     .replace(/^```json\s*/i, "")
     .replace(/^```\s*/i, "")
     .replace(/\s*```$/, "")
     .trim();
 
-  if (!text) {
-    throw new Error("The AI returned an empty response.");
-  }
-
   try {
     return JSON.parse(text);
   } catch {
-    throw new Error("The AI returned an invalid screenplay format. Please retry.");
+    throw new Error(
+      "The AI returned incomplete JSON. Please retry this stage."
+    );
   }
 }
 
 // =========================================
-// 4. COMPLETE FILM GENERATION
+// 4. DETERMINE SCENE COUNT
 // =========================================
 
-async function generateFilm(body) {
+function getSceneCount(duration) {
+  const counts = {
+    "1 minute": 3,
+    "2 minutes": 4,
+    "5 minutes": 6,
+    "10 minutes": 8,
+    "15 minutes": 10,
+    "30 minutes": 12
+  };
+
+  return counts[duration] || 6;
+}
+
+// =========================================
+// 5. GENERATE FILM OUTLINE
+// =========================================
+
+async function generateOutline(body) {
   const validationError = validateFilmRequest(body);
 
   if (validationError) {
     return respond(400, { error: validationError });
   }
 
+  const totalScenes = getSceneCount(body.duration);
+
   const systemInstruction = `
-You are CINEMORA, an expert AI film director,
-screenwriter, cinematographer and visual storyteller.
+You are CINEMORA, an expert film director and screenwriter.
 
-Transform the user's idea into a complete,
-original and professionally structured screenplay.
+Create the foundation for an original film.
 
-IMPORTANT RULES:
+Return valid JSON only.
 
-1. Develop the entire film automatically.
-2. Do not ask the user to approve every scene.
-3. Create a coherent beginning, middle and ending.
-4. Maintain consistent character identities and appearances.
-5. Make dialogue natural and meaningful.
-6. Give every scene a clear cinematic purpose.
-7. Write visual prompts for future AI video generation.
-8. Respect the requested genre and visual style.
-9. Match the approximate requested film duration.
-10. Make the output understandable to beginner filmmakers.
-11. Return valid JSON only.
-12. Do not include explanations outside the JSON.
-
-RETURN THIS JSON STRUCTURE:
+Use exactly this structure:
 
 {
-  "title": "Original film title",
-  "tagline": "Memorable film tagline",
+  "title": "Film title",
+  "tagline": "Film tagline",
   "logline": "One sentence describing the story",
-  "synopsis": "Complete story summary",
+  "synopsis": "A concise complete story summary including its ending",
   "characters": [
     {
       "name": "Character name",
       "description": "Personality and role",
-      "appearance": "Detailed consistent physical appearance"
+      "appearance": "Consistent physical appearance"
     }
   ],
-  "scenes": [
+  "scenePlan": [
     {
       "title": "Scene title",
-      "description": "Detailed visual action and events",
-      "dialogue": "Character dialogue with speaker names",
-      "camera": "Camera angles and movements",
-      "lighting": "Lighting and atmosphere",
-      "duration": "Approximate scene duration",
-      "videoPrompt": "Detailed standalone AI video generation prompt"
+      "description": "What happens in this scene",
+      "purpose": "Why this scene matters",
+      "duration": "Approximate duration"
     }
   ]
 }
 
-Each videoPrompt must describe:
-- Main subject and action
-- Environment and background
-- Character appearance
-- Camera movement
-- Lighting
-- Visual style
-- Composition
-- Mood
-- Continuity with the film
-
-Make the scenes flow naturally into each other.
-The ending must resolve the main story.
+Rules:
+- Create exactly ${totalScenes} scene plans.
+- Establish a clear beginning, middle and ending.
+- Make the story original and coherent.
+- Keep character appearances consistent.
+- Make every scene advance the story.
+- The final scene must resolve the main conflict.
+- Keep the response concise.
+- Do not write the full dialogue yet.
+- Do not include explanations outside JSON.
 `;
 
   const userPrompt = `
-CREATE A COMPLETE ORIGINAL FILM.
-
-STORY IDEA:
+FILM IDEA:
 ${body.prompt.trim()}
 
 GENRE:
@@ -283,31 +289,145 @@ ${body.duration}
 VIDEO FORMAT:
 ${body.format}
 
-ADDITIONAL CREATIVE DIRECTION:
+ADDITIONAL DIRECTION:
 ${(body.extraDetails || "Use your creative judgment.").trim()}
 
-Create the complete screenplay package now.
+Create the film outline and character profiles.
 `;
 
-  const film = await callAI(systemInstruction, userPrompt);
+  const outline = await callAI(
+    systemInstruction,
+    userPrompt,
+    1500
+  );
 
   if (
-    !film.title ||
-    !Array.isArray(film.characters) ||
-    !Array.isArray(film.scenes) ||
-    film.scenes.length === 0
+    !outline.title ||
+    !Array.isArray(outline.characters) ||
+    !Array.isArray(outline.scenePlan) ||
+    outline.scenePlan.length !== totalScenes
   ) {
-    throw new Error("The AI did not return a complete film.");
+    throw new Error("The AI returned an incomplete film outline. Please retry.");
   }
 
   return respond(200, {
     success: true,
-    film
+    outline,
+    totalScenes
   });
 }
 
 // =========================================
-// 5. IMPROVE ONE SCENE
+// 6. GENERATE ONE SCENE
+// =========================================
+
+async function generateScene(body) {
+  const {
+    outline,
+    sceneIndex,
+    totalScenes,
+    settings,
+    previousScenes
+  } = body;
+
+  if (
+    !outline ||
+    !Array.isArray(outline.characters) ||
+    !Array.isArray(outline.scenePlan) ||
+    !Number.isInteger(sceneIndex) ||
+    !Number.isInteger(totalScenes) ||
+    sceneIndex < 0 ||
+    sceneIndex >= totalScenes ||
+    !outline.scenePlan[sceneIndex]
+  ) {
+    return respond(400, {
+      error: "Invalid scene-generation request."
+    });
+  }
+
+  const plan = outline.scenePlan[sceneIndex];
+
+  const systemInstruction = `
+You are CINEMORA's professional screenwriter and cinematographer.
+
+Write exactly ONE complete screenplay scene.
+
+Return valid JSON only:
+
+{
+  "title": "Scene title",
+  "description": "Detailed visual action and events",
+  "dialogue": "Natural dialogue with speaker names",
+  "camera": "Camera angles and movements",
+  "lighting": "Lighting and atmosphere",
+  "duration": "Approximate scene duration",
+  "videoPrompt": "Detailed standalone AI video prompt"
+}
+
+Rules:
+- Follow the supplied scene plan.
+- Preserve character appearances and personalities.
+- Maintain continuity with previous scenes.
+- Give the scene a clear cinematic purpose.
+- Make dialogue natural and meaningful.
+- Include detailed visual action.
+- Make the video prompt useful for future AI video generation.
+- Respect the requested visual style and format.
+- Do not write other scenes.
+- Keep the response concise but useful.
+- Return JSON only.
+`;
+
+  const userPrompt = `
+FILM:
+${outline.title}
+
+SYNOPSIS:
+${outline.synopsis}
+
+GENRE:
+${settings?.genre || "Drama"}
+
+VISUAL STYLE:
+${settings?.visualStyle || "Cinematic Realism"}
+
+VIDEO FORMAT:
+${settings?.format || "16:9"}
+
+CHARACTERS:
+${JSON.stringify(outline.characters)}
+
+CURRENT SCENE:
+${sceneIndex + 1} of ${totalScenes}
+
+SCENE PLAN:
+${JSON.stringify(plan)}
+
+PREVIOUS SCENES:
+${JSON.stringify(previousScenes || [])}
+
+Write this scene now.
+`;
+
+  const scene = await callAI(
+    systemInstruction,
+    userPrompt,
+    1100
+  );
+
+  if (!scene.title || !scene.description) {
+    throw new Error("The AI returned an incomplete scene. Please retry.");
+  }
+
+  return respond(200, {
+    success: true,
+    scene,
+    sceneIndex
+  });
+}
+
+// =========================================
+// 7. IMPROVE ONE SCENE
 // =========================================
 
 async function improveScene(body) {
@@ -331,17 +451,15 @@ async function improveScene(body) {
   const systemInstruction = `
 You are CINEMORA's professional scene editor.
 
-Improve only the scene supplied by the user.
+Improve only the supplied scene.
 
 Preserve:
-- The film's core story
+- The film's story
 - Character identities and appearances
-- Continuity with surrounding events
-- Original genre and visual style
+- Continuity
+- Genre and visual style
 
-Improve the scene according to the user's instruction.
-
-Return valid JSON only, using this structure:
+Return valid JSON only:
 
 {
   "title": "Scene title",
@@ -350,11 +468,11 @@ Return valid JSON only, using this structure:
   "camera": "Camera directions",
   "lighting": "Lighting directions",
   "duration": "Approximate duration",
-  "videoPrompt": "Detailed standalone video generation prompt"
+  "videoPrompt": "Detailed standalone video prompt"
 }
 
 Do not return a complete screenplay.
-Do not add explanations outside the JSON.
+Do not add explanations outside JSON.
 `;
 
   const userPrompt = `
@@ -370,13 +488,17 @@ ${JSON.stringify(body.film?.characters || [])}
 CURRENT SCENE:
 ${JSON.stringify(body.scene)}
 
-USER'S IMPROVEMENT REQUEST:
+IMPROVEMENT REQUEST:
 ${body.instruction.trim()}
 
-Improve this scene while preserving continuity.
+Improve this scene.
 `;
 
-  const scene = await callAI(systemInstruction, userPrompt);
+  const scene = await callAI(
+    systemInstruction,
+    userPrompt,
+    1100
+  );
 
   if (!scene.title || !scene.description) {
     throw new Error("The improved scene is incomplete.");
@@ -389,7 +511,7 @@ Improve this scene while preserving continuity.
 }
 
 // =========================================
-// 6. MAIN NETLIFY FUNCTION
+// 8. MAIN NETLIFY FUNCTION
 // =========================================
 
 export default async function handler(request) {
@@ -402,35 +524,38 @@ export default async function handler(request) {
   try {
     const body = await request.json();
 
-    if (body.action === "generate-film") {
-      return await generateFilm(body);
-    }
+    switch (body.action) {
+      case "generate-outline":
+        return await generateOutline(body);
 
-    if (body.action === "improve-scene") {
-      return await improveScene(body);
-    }
+      case "generate-scene":
+        return await generateScene(body);
 
-    return respond(400, {
-      error: "Unknown CINEMORA action."
-    });
+      case "improve-scene":
+        return await improveScene(body);
+
+      default:
+        return respond(400, {
+          error: "Unknown CINEMORA action."
+        });
+    }
 
   } catch (error) {
     console.error("CINEMORA backend error:", error);
 
+    if (
+      error.name === "TimeoutError" ||
+      error.name === "AbortError"
+    ) {
+      return respond(504, {
+        error: "This AI stage took too long. Please retry it."
+      });
+    }
+
     return respond(500, {
-      error: error.message === "AI service is not configured yet."
-        ? error.message
-        : error.message === "The AI returned an empty response."
-          ? error.message
-          : error.message === "The AI returned an invalid screenplay format. Please retry."
-            ? error.message
-            : error.message === "OpenRouter API key is invalid. Check your Netlify environment variable."
-              ? error.message
-              : error.message === "The free AI usage limit has been reached. Please try again later."
-                ? error.message
-                : error.message === "The AI provider requires credits or cannot process this free request."
-                  ? error.message
-                  : "Something went wrong while processing your film. Please try again."
+      error: error.message ||
+        "Something went wrong while processing your film."
     });
   }
 }
+
