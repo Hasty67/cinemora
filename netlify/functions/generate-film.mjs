@@ -133,7 +133,7 @@ console.log("Sending request to OpenRouter...");
       }
     }),
 
-    signal: AbortSignal.timeout(120000)
+    signal: AbortSignal.timeout(20000)
   });
 
   const result = await response.json();
