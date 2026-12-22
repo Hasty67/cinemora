@@ -1,0 +1,11 @@
+
+{
+  "name": "cinemora",
+  "version": "1.0.0",
+  "private": true,
+  "description": "CINEMORA - AI-powered film creation studio",
+  "type": "module",
+  "scripts": {
+    "start": "netlify dev"
+  }
+}
