@@ -128,9 +128,7 @@ console.log("Sending request to OpenRouter...");
       temperature: 0.8,
       max_tokens: 8192,
 
-      response_format: {
-        type: "json_object"
-      }
+      
     }),
 
     signal: AbortSignal.timeout(20000)
