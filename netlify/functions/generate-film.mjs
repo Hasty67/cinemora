@@ -93,6 +93,7 @@ function validateFilmRequest(body) {
   return null;
 }
 
+
 // =========================================
 // 3. CALL OPENROUTER
 // =========================================
@@ -101,7 +102,9 @@ async function callAI(systemInstruction, userPrompt) {
   if (!OPENROUTER_API_KEY) {
     throw new Error("AI service is not configured yet.");
   }
-console.log("Sending request to OpenRouter...");
+
+  console.log("Sending request to OpenRouter...");
+
   const response = await fetch(OPENROUTER_URL, {
     method: "POST",
 
@@ -126,9 +129,7 @@ console.log("Sending request to OpenRouter...");
       ],
 
       temperature: 0.8,
-      max_tokens: 8192,
-
-      
+      max_tokens: 2500
     }),
 
     signal: AbortSignal.timeout(20000)
