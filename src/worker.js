@@ -26,66 +26,117 @@ function json(data, status = 200) {
   });
 }
 
+// =========================================
+// OPENROUTER AI ENGINE
+// =========================================
+
 async function callAI(env, system, prompt, maxTokens = 1500) {
   if (!env.OPENROUTER_API_KEY) {
     throw new Error("AI service is not configured.");
   }
 
-  const response = await fetch(OPENROUTER_URL, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${env.OPENROUTER_API_KEY}`,
-      "Content-Type": "application/json",
-      "X-Title": "CINEMORA AI Film Studio"
-    },
-    body: JSON.stringify({
-      model:
-        env.OPENROUTER_MODEL ||
-        "nvidia/nemotron-3.5-lightning:free",
-      messages: [
-        { role: "system", content: system },
-        { role: "user", content: prompt }
-      ],
-      temperature: 0.7,
-      max_tokens: maxTokens
-    }),
-    signal: AbortSignal.timeout(25000)
-  });
+  const model =
+    env.OPENROUTER_MODEL ||
+    "nvidia/nemotron-3.5-lightning:free";
+
+  let response;
+
+  try {
+    response = await fetch(OPENROUTER_URL, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${env.OPENROUTER_API_KEY}`,
+        "Content-Type": "application/json",
+        "X-Title": "CINEMORA AI Film Studio"
+      },
+      body: JSON.stringify({
+        model,
+        messages: [
+          { role: "system", content: system },
+          { role: "user", content: prompt }
+        ],
+        temperature: 0.7,
+        max_tokens: maxTokens
+      }),
+      signal: AbortSignal.timeout(25000)
+    });
+  } catch (error) {
+    console.error("OpenRouter connection failed:", error.message);
+
+    throw new Error(
+      "Could not connect to the AI provider. Please try again."
+    );
+  }
 
   const raw = await response.text();
+
   let result;
 
   try {
     result = JSON.parse(raw);
   } catch {
-    throw new Error("The AI provider returned an unreadable response.");
-  }
+    console.error("OpenRouter invalid response:", {
+      status: response.status,
+      response: raw.slice(0, 1000)
+    });
 
-  if (!response.ok) {
-    if (response.status === 401) {
-      throw new Error("The OpenRouter API key is invalid.");
-    }
-    if (response.status === 429) {
-      throw new Error("The AI free usage limit has been reached.");
-    }
-    if (response.status === 402) {
-      throw new Error("The AI provider requires credits.");
-    }
     throw new Error(
-      result.error?.message || "The AI service failed."
+      `AI provider returned unreadable data (HTTP ${response.status}).`
     );
   }
 
-  const content = result.choices?.[0]?.message?.content;
+  if (!response.ok) {
+    const providerError =
+      result.error?.message || "Unknown provider error";
+
+    console.error("OpenRouter API error:", {
+      status: response.status,
+      model,
+      error: providerError
+    });
+
+    if (response.status === 401) {
+      throw new Error("OpenRouter API key is invalid.");
+    }
+
+    if (response.status === 402) {
+      throw new Error("OpenRouter requires credits.");
+    }
+
+    if (response.status === 429) {
+      throw new Error(
+        "AI usage limit reached. Please try again later."
+      );
+    }
+
+    throw new Error(
+      `OpenRouter error ${response.status}: ${providerError}`
+    );
+  }
+
+  const choice = result.choices?.[0];
+  const content = choice?.message?.content;
 
   let text = typeof content === "string"
     ? content.trim()
     : Array.isArray(content)
-      ? content.map(part => part.text || "").join("").trim()
+      ? content.map(part =>
+          typeof part === "string"
+            ? part
+            : part.text || ""
+        ).join("").trim()
       : "";
 
   if (!text) {
-    throw new Error("The AI returned an empty response.");
+    console.error("OpenRouter empty response:", {
+      model,
+      finish_reason: choice?.finish_reason,
+      response_id: result.id
+    });
+
+    throw new Error(
+      `AI returned empty content. Finish reason: ${choice?.finish_reason || "unknown"}.`
+    );
   }
 
   text = text
@@ -96,18 +147,32 @@ async function callAI(env, system, prompt, maxTokens = 1500) {
 
   try {
     return JSON.parse(text);
-  } catch {
-    throw new Error("The AI returned incomplete JSON.");
+  } catch (error) {
+    console.error("AI JSON parsing failed:", {
+      model,
+      error: error.message,
+      response: text.slice(0, 1000)
+    });
+
+    throw new Error(
+      "AI generated content but returned invalid JSON."
+    );
   }
 }
+
+// =========================================
+// VALIDATE FILM REQUEST
+// =========================================
 
 function validateFilm(body) {
   if (!body || typeof body.prompt !== "string") {
     return "Please provide a film idea.";
   }
 
-  if (body.prompt.trim().length < 10 ||
-      body.prompt.length > 3000) {
+  if (
+    body.prompt.trim().length < 10 ||
+    body.prompt.length > 3000
+  ) {
     return "Your film idea must contain between 10 and 3000 characters.";
   }
 
@@ -123,11 +188,27 @@ function validateFilm(body) {
     "Vintage Film", "Photorealistic"
   ];
 
-  if (!genres.includes(body.genre)) return "Invalid film genre.";
-  if (!styles.includes(body.visualStyle)) return "Invalid visual style.";
-  if (!SCENE_COUNTS[body.duration]) return "Invalid film duration.";
+  if (!genres.includes(body.genre)) {
+    return "Invalid film genre.";
+  }
+
+  if (!styles.includes(body.visualStyle)) {
+    return "Invalid visual style.";
+  }
+
+  if (!SCENE_COUNTS[body.duration]) {
+    return "Invalid film duration.";
+  }
+
   if (!["16:9", "9:16", "1:1", "2.39:1"].includes(body.format)) {
     return "Invalid video format.";
+  }
+
+  if (
+    typeof body.extraDetails !== "undefined" &&
+    typeof body.extraDetails !== "string"
+  ) {
+    return "Additional directions must be text.";
   }
 
   if ((body.extraDetails || "").length > 2000) {
@@ -137,9 +218,16 @@ function validateFilm(body) {
   return null;
 }
 
+// =========================================
+// GENERATE FILM OUTLINE
+// =========================================
+
 async function generateOutline(body, env) {
   const error = validateFilm(body);
-  if (error) return json({ error }, 400);
+
+  if (error) {
+    return json({ error }, 400);
+  }
 
   const totalScenes = SCENE_COUNTS[body.duration];
 
@@ -149,6 +237,7 @@ You are CINEMORA, an expert film director and screenwriter.
 Create the foundation for an original film.
 
 Return valid JSON only:
+
 {
   "title": "Film title",
   "tagline": "Film tagline",
@@ -172,6 +261,7 @@ Return valid JSON only:
 }
 
 Create exactly ${totalScenes} scenes.
+
 Establish a clear beginning, middle and ending.
 Keep character appearances consistent.
 Make the final scene resolve the main conflict.
@@ -203,8 +293,16 @@ ${body.extraDetails || "Use your creative judgment."}
     throw new Error("The AI returned an incomplete film outline.");
   }
 
-  return json({ success: true, outline, totalScenes });
+  return json({
+    success: true,
+    outline,
+    totalScenes
+  });
 }
+
+// =========================================
+// GENERATE INDIVIDUAL SCENE
+// =========================================
 
 async function generateScene(body, env) {
   const {
@@ -223,9 +321,12 @@ async function generateScene(body, env) {
     !Number.isInteger(totalScenes) ||
     sceneIndex < 0 ||
     sceneIndex >= totalScenes ||
-    !outline.scenePlan[sceneIndex]
+    !outline.scenePlan[sceneIndex] ||
+    outline.scenePlan.length !== totalScenes
   ) {
-    return json({ error: "Invalid scene-generation request." }, 400);
+    return json({
+      error: "Invalid scene-generation request."
+    }, 400);
   }
 
   const system = `
@@ -234,6 +335,7 @@ You are CINEMORA's professional screenwriter and cinematographer.
 Write exactly ONE complete screenplay scene.
 
 Return valid JSON:
+
 {
   "title": "Scene title",
   "description": "Detailed visual action",
@@ -279,8 +381,16 @@ Write this scene now.
     throw new Error("The AI returned an incomplete scene.");
   }
 
-  return json({ success: true, scene, sceneIndex });
+  return json({
+    success: true,
+    scene,
+    sceneIndex
+  });
 }
+
+// =========================================
+// IMPROVE EXISTING SCENE
+// =========================================
 
 async function improveScene(body, env) {
   if (
@@ -304,6 +414,7 @@ Preserve the story, character identities,
 appearances, continuity, genre and visual style.
 
 Return valid JSON:
+
 {
   "title": "Scene title",
   "description": "Improved scene action",
@@ -338,8 +449,15 @@ ${body.instruction.trim()}
     throw new Error("The improved scene is incomplete.");
   }
 
-  return json({ success: true, scene });
+  return json({
+    success: true,
+    scene
+  });
 }
+
+// =========================================
+// CLOUDFLARE WORKER ROUTER
+// =========================================
 
 export default {
   async fetch(request, env) {
@@ -347,15 +465,25 @@ export default {
 
     if (url.pathname.startsWith("/api/")) {
       if (request.method !== "POST") {
-        return json({ error: "Method not allowed." }, 405);
+        return json({
+          error: "Method not allowed."
+        }, 405);
       }
 
       if (url.pathname !== "/api/generate-film") {
-        return json({ error: "API route not found." }, 404);
+        return json({
+          error: "API route not found."
+        }, 404);
       }
 
       try {
         const body = await request.json();
+
+        if (!body || typeof body !== "object" || Array.isArray(body)) {
+          return json({
+            error: "Invalid request body."
+          }, 400);
+        }
 
         switch (body.action) {
           case "generate-outline":
@@ -368,16 +496,23 @@ export default {
             return await improveScene(body, env);
 
           default:
-            return json({ error: "Unknown CINEMORA action." }, 400);
+            return json({
+              error: "Unknown CINEMORA action."
+            }, 400);
         }
+
       } catch (error) {
         console.error("CINEMORA backend error:", error);
 
+        const timeout =
+          error.name === "TimeoutError" ||
+          error.name === "AbortError";
+
         return json({
-          error: error.name === "TimeoutError"
+          error: timeout
             ? "This AI stage took too long. Please retry."
             : error.message || "Film generation failed."
-        }, error.name === "TimeoutError" ? 504 : 500);
+        }, timeout ? 504 : 500);
       }
     }
 
