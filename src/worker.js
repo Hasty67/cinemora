@@ -16,6 +16,10 @@ const SCENE_COUNTS = {
   "30 minutes": 12
 };
 
+// =========================================
+// JSON RESPONSE
+// =========================================
+
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), {
     status,
@@ -30,14 +34,14 @@ function json(data, status = 200) {
 // OPENROUTER AI ENGINE
 // =========================================
 
-async function callAI(env, system, prompt, maxTokens = 1500) {
+async function callAI(env, system, prompt, maxTokens = 4000) {
   if (!env.OPENROUTER_API_KEY) {
     throw new Error("AI service is not configured.");
   }
 
   const model =
     env.OPENROUTER_MODEL ||
-    "nvidia/nemotron-3.5-lightning:free";
+    "nvidia/nemotron-3.5-super-vl:free";
 
   let response;
 
@@ -131,11 +135,13 @@ async function callAI(env, system, prompt, maxTokens = 1500) {
     console.error("OpenRouter empty response:", {
       model,
       finish_reason: choice?.finish_reason,
-      response_id: result.id
+      response_id: result.id,
+      usage: result.usage,
+      message: choice?.message
     });
 
     throw new Error(
-      `AI returned empty content. Finish reason: ${choice?.finish_reason || "unknown"}.`
+      `AI returned empty content. Finish reason: ${choice?.finish_reason || "unknown"}. Check Worker logs.`
     );
   }
 
@@ -282,7 +288,7 @@ ADDITIONAL DIRECTION:
 ${body.extraDetails || "Use your creative judgment."}
 `;
 
-  const outline = await callAI(env, system, prompt, 1500);
+  const outline = await callAI(env, system, prompt, 4000);
 
   if (
     !outline.title ||
@@ -375,7 +381,7 @@ ${JSON.stringify(previousScenes || [])}
 Write this scene now.
 `;
 
-  const scene = await callAI(env, system, prompt, 1100);
+  const scene = await callAI(env, system, prompt, 2500);
 
   if (!scene.title || !scene.description) {
     throw new Error("The AI returned an incomplete scene.");
@@ -443,7 +449,7 @@ IMPROVEMENT REQUEST:
 ${body.instruction.trim()}
 `;
 
-  const scene = await callAI(env, system, prompt, 1100);
+  const scene = await callAI(env, system, prompt, 2500);
 
   if (!scene.title || !scene.description) {
     throw new Error("The improved scene is incomplete.");
@@ -519,3 +525,4 @@ export default {
     return env.ASSETS.fetch(request);
   }
 };
+
