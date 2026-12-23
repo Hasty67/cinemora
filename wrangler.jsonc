@@ -1,5 +1,3 @@
-
-
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "cinemora",
@@ -10,7 +8,7 @@
     "binding": "ASSETS"
   },
   "vars": {
-    "OPENROUTER_MODEL": "openrouter/free"
+    "OPENROUTER_MODEL": "nvidia/nemotron-3.5-lightning:free"
   },
   "observability": {
     "enabled": true,
