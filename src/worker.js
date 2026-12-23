@@ -31,6 +31,70 @@ function json(data, status = 200) {
 }
 
 // =========================================
+// SAFE AI JSON PARSER
+// =========================================
+
+function parseAIJson(content) {
+  if (typeof content !== "string" || !content.trim()) {
+    throw new Error("AI returned an empty response.");
+  }
+
+  let text = content
+    .trim()
+    .replace(/^```json\s*/i, "")
+    .replace(/^```\s*/i, "")
+    .replace(/\s*```$/, "")
+    .trim();
+
+  // First try parsing the entire response.
+  try {
+    return JSON.parse(text);
+  } catch {
+    // Continue and extract the first complete JSON object.
+  }
+
+  const start = text.indexOf("{");
+
+  if (start === -1) {
+    throw new Error("AI did not return a valid JSON object.");
+  }
+
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+
+  for (let i = start; i < text.length; i++) {
+    const char = text[i];
+
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (char === "\\") {
+        escaped = true;
+      } else if (char === '"') {
+        inString = false;
+      }
+
+      continue;
+    }
+
+    if (char === '"') {
+      inString = true;
+    } else if (char === "{") {
+      depth++;
+    } else if (char === "}") {
+      depth--;
+
+      if (depth === 0) {
+        return JSON.parse(text.slice(start, i + 1));
+      }
+    }
+  }
+
+  throw new Error("AI returned incomplete JSON.");
+}
+
+// =========================================
 // OPENROUTER AI ENGINE
 // =========================================
 
@@ -41,7 +105,7 @@ async function callAI(env, system, prompt, maxTokens = 4000) {
 
   const model =
     env.OPENROUTER_MODEL ||
-    "nvidia/nemotron-3.5-super-vl:free";
+    "nvidia/nemotron-3.5-lightning:free";
 
   let response;
 
@@ -59,8 +123,14 @@ async function callAI(env, system, prompt, maxTokens = 4000) {
         model,
 
         messages: [
-          { role: "system", content: system },
-          { role: "user", content: prompt }
+          {
+            role: "system",
+            content: system
+          },
+          {
+            role: "user",
+            content: prompt
+          }
         ],
 
         temperature: 0.7,
@@ -68,11 +138,10 @@ async function callAI(env, system, prompt, maxTokens = 4000) {
 
         reasoning: {
           effort: "low"
-        },
-
-        response_format: {
-          type: "json_object"
         }
+
+        // response_format intentionally omitted.
+        // The free model does not support it.
       }),
 
       signal: AbortSignal.timeout(60000)
@@ -151,7 +220,7 @@ async function callAI(env, system, prompt, maxTokens = 4000) {
   const choice = result.choices?.[0];
   const content = choice?.message?.content;
 
-  let text = typeof content === "string"
+  const text = typeof content === "string"
     ? content.trim()
     : Array.isArray(content)
       ? content.map(part =>
@@ -175,27 +244,21 @@ async function callAI(env, system, prompt, maxTokens = 4000) {
     );
   }
 
-  text = text
-    .replace(/^```json\s*/i, "")
-    .replace(/^```\s*/i, "")
-    .replace(/\s*```$/, "")
-    .trim();
-
   try {
-    return JSON.parse(text);
+    return parseAIJson(text);
 
   } catch (error) {
     console.error("AI JSON parsing failed:", {
-  model,
-  error: error.message,
-  finish_reason: choice?.finish_reason,
-  usage: result.usage,
-  response_length: text.length,
-  response: text.slice(-1500)
-});
+      model,
+      error: error.message,
+      finish_reason: choice?.finish_reason,
+      usage: result.usage,
+      response_length: text.length,
+      response: text.slice(-1500)
+    });
 
     throw new Error(
-      "AI generated content but returned invalid JSON."
+      "AI generated content but returned invalid or incomplete JSON. Please retry."
     );
   }
 }
@@ -252,7 +315,9 @@ function validateFilm(body) {
     return "Invalid film duration.";
   }
 
-  if (!["16:9", "9:16", "1:1", "2.39:1"].includes(body.format)) {
+  if (
+    !["16:9", "9:16", "1:1", "2.39:1"].includes(body.format)
+  ) {
     return "Invalid video format.";
   }
 
@@ -319,6 +384,9 @@ Keep character appearances consistent.
 Make the final scene resolve the main conflict.
 Do not write dialogue yet.
 Return JSON only.
+
+Do not use Markdown code fences.
+Do not add explanations outside the JSON.
 `;
 
   const prompt = `
@@ -403,6 +471,9 @@ Maintain continuity with previous scenes.
 Follow the supplied scene plan.
 Make dialogue natural and meaningful.
 Return JSON only.
+
+Do not use Markdown code fences.
+Do not add explanations outside the JSON.
 `;
 
   const prompt = `
@@ -479,6 +550,9 @@ Return valid JSON:
 
 Do not return a complete screenplay.
 Return JSON only.
+
+Do not use Markdown code fences.
+Do not add explanations outside the JSON.
 `;
 
   const prompt = `
@@ -575,5 +649,3 @@ export default {
     return env.ASSETS.fetch(request);
   }
 };
-
-
