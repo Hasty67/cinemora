@@ -10,7 +10,7 @@
     "binding": "ASSETS"
   },
   "vars": {
-    "OPENROUTER_MODEL": "nvidia/nemotron-3.5-super-vl:free"
+    "OPENROUTER_MODEL": "openrouter/free"
   },
   "observability": {
     "enabled": true,
