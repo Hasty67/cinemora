@@ -1,4 +1,5 @@
 
+
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "cinemora",
@@ -7,5 +8,12 @@
   "assets": {
     "directory": "./public",
     "binding": "ASSETS"
+  },
+  "observability": {
+    "enabled": true,
+    "logs": {
+      "enabled": true,
+      "invocation_logs": true
+    }
   }
 }
