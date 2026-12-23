@@ -186,10 +186,13 @@ async function callAI(env, system, prompt, maxTokens = 4000) {
 
   } catch (error) {
     console.error("AI JSON parsing failed:", {
-      model,
-      error: error.message,
-      response: text.slice(0, 1000)
-    });
+  model,
+  error: error.message,
+  finish_reason: choice?.finish_reason,
+  usage: result.usage,
+  response_length: text.length,
+  response: text.slice(-1500)
+});
 
     throw new Error(
       "AI generated content but returned invalid JSON."
