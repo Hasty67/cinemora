@@ -136,10 +136,9 @@ async function callAI(env, system, prompt, maxTokens = 4000) {
         temperature: 0.7,
         max_tokens: maxTokens,
 
-        reasoning: {
-          effort: "low"
-        }
-
+      reasoning: {
+  effort: "none"
+},
         // response_format intentionally omitted.
         // The free model does not support it.
       }),
