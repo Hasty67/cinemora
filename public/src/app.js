@@ -1,7 +1,10 @@
+
 /* =========================================
    CINEMORA — APPLICATION ENGINE
-   Parallel AI Film Generation
+   AI Screenplay + Video Generation
 ========================================= */
+
+import { generateWanClip } from "./video-engine.js";
 
 const API_URL = "/api/generate-film";
 const STORAGE_KEY = "cinemora_projects_v1";
@@ -145,11 +148,7 @@ async function apiRequest(url, payload) {
 // 6. GENERATE SCENES IN PARALLEL BATCHES
 // =========================================
 
-async function generateScenesInBatches(
-  outline,
-  totalScenes,
-  filmRequest
-) {
+async function generateScenesInBatches(outline, totalScenes, filmRequest) {
   const scenes = [];
   const batchSize = 3;
 
@@ -177,20 +176,11 @@ async function generateScenesInBatches(
           settings: filmRequest,
           previousScenes: scenes
         }).then(result => {
-          if (
-            !result.scene ||
-            !result.scene.title ||
-            !result.scene.description
-          ) {
-            throw new Error(
-              `The AI returned an incomplete scene ${sceneIndex + 1}.`
-            );
+          if (!result.scene || !result.scene.title || !result.scene.description) {
+            throw new Error(`The AI returned an incomplete scene ${sceneIndex + 1}.`);
           }
 
-          return {
-            sceneIndex,
-            scene: result.scene
-          };
+          return { sceneIndex, scene: result.scene };
         })
       );
     }
@@ -243,7 +233,7 @@ filmForm.addEventListener("submit", async event => {
 });
 
 // =========================================
-// 8. CLOUDFLARE FILM GENERATION
+// 8. FILM GENERATION
 // =========================================
 
 async function generateFilm(filmRequest) {
@@ -253,8 +243,6 @@ async function generateFilm(filmRequest) {
 
   try {
     updateProgress("Creating your film outline...", "AI DIRECTOR");
-
-    // STEP 1: Generate film outline.
 
     const outlineResult = await apiRequest(API_URL, {
       ...filmRequest,
@@ -274,24 +262,15 @@ async function generateFilm(filmRequest) {
       throw new Error("The AI returned an incomplete film outline.");
     }
 
-    // STEP 2: Generate scenes in parallel batches.
-
     const scenes = await generateScenesInBatches(
       outline,
       totalScenes,
       filmRequest
     );
 
-    if (
-      scenes.length !== totalScenes ||
-      scenes.some(scene => !scene)
-    ) {
-      throw new Error(
-        "CINEMORA could not complete every scene. Please retry."
-      );
+    if (scenes.length !== totalScenes || scenes.some(scene => !scene)) {
+      throw new Error("CINEMORA could not complete every scene. Please retry.");
     }
-
-    // STEP 3: Assemble complete screenplay.
 
     currentFilm = {
       ...outline,
@@ -319,9 +298,7 @@ async function generateFilm(filmRequest) {
 
   } catch (error) {
     console.error("CINEMORA generation error:", error);
-
     setPreview("We couldn't complete your film yet.", "ERROR");
-
     alert(error.message || "Film generation failed.");
 
   } finally {
@@ -358,15 +335,13 @@ function renderFilm(film) {
 
 function renderCharacters(characters) {
   if (!characters.length) {
-    charactersList.innerHTML =
-      "<p>No character profiles were returned.</p>";
+    charactersList.innerHTML = "<p>No character profiles were returned.</p>";
     return;
   }
 
   charactersList.innerHTML = characters.map((character, index) => `
     <article class="character-card">
       <strong>${escapeHTML(character.name || `Character ${index + 1}`)}</strong>
-
       <p>${escapeHTML(character.description || "")}</p>
 
       ${
@@ -379,15 +354,14 @@ function renderCharacters(characters) {
 }
 
 // =========================================
-// 11. RENDER SCENES
+// 11. RENDER SCENES + VIDEO BUTTON
 // =========================================
 
 function renderScenes(scenes) {
   sceneCount.textContent = `${scenes.length} scenes`;
 
   if (!scenes.length) {
-    scenesList.innerHTML =
-      "<p>No scenes were returned by the AI.</p>";
+    scenesList.innerHTML = "<p>No scenes were returned by the AI.</p>";
     return;
   }
 
@@ -436,6 +410,30 @@ function renderScenes(scenes) {
         ${escapeHTML(scene.duration || "Duration not specified")}
       </p>
 
+      ${
+        scene.videoClip?.url
+          ? `
+            <div class="scene-video-result">
+              <h5>YOUR GENERATED VIDEO</h5>
+              <video controls playsinline preload="metadata">
+                <source src="${escapeHTML(scene.videoClip.url)}" type="video/mp4">
+                Your browser does not support video playback.
+              </video>
+            </div>
+          `
+          : ""
+      }
+
+      <p class="video-generation-status" id="video-status-${index}"></p>
+
+      <button
+        class="secondary-button generate-video-button"
+        data-scene-index="${index}"
+        type="button"
+      >
+        ${scene.videoClip?.url ? "Regenerate Video Clip" : "Generate Video Clip"}
+      </button>
+
       <button
         class="secondary-button edit-scene-button"
         data-scene-index="${index}"
@@ -447,15 +445,82 @@ function renderScenes(scenes) {
 }
 
 // =========================================
-// 12. IMPROVE INDIVIDUAL SCENES
+// 12. SCENE ACTIONS: VIDEO + IMPROVEMENT
 // =========================================
 
 scenesList.addEventListener("click", async event => {
-  const button = event.target.closest(".edit-scene-button");
 
-  if (!button || !currentFilm) return;
+  // VIDEO GENERATION
 
-  const sceneIndex = Number(button.dataset.sceneIndex);
+  const videoButton = event.target.closest(".generate-video-button");
+
+  if (videoButton) {
+    if (!currentFilm) return;
+
+    const sceneIndex = Number(videoButton.dataset.sceneIndex);
+    const scene = currentFilm.scenes[sceneIndex];
+
+    if (!scene) return;
+
+    const prompt = String(scene.videoPrompt || "").trim();
+
+    if (prompt.length < 5) {
+      alert("This scene needs a detailed video prompt before generation.");
+      return;
+    }
+
+    const statusElement = document.getElementById(`video-status-${sceneIndex}`);
+
+    videoButton.disabled = true;
+    videoButton.textContent = "Connecting to video engine...";
+
+    try {
+      const format = currentFilm.settings?.format || "16:9";
+
+      const videoClip = await generateWanClip(
+        prompt,
+        format,
+        status => {
+          if (statusElement) {
+            statusElement.textContent = status;
+          }
+
+          videoButton.textContent = status || "Generating...";
+        }
+      );
+
+      currentFilm.scenes[sceneIndex].videoClip = videoClip;
+      currentFilm.updatedAt = new Date().toISOString();
+
+      renderScenes(currentFilm.scenes);
+
+      if (statusElement) {
+        statusElement.textContent = "Your video clip is ready!";
+      }
+
+    } catch (error) {
+      console.error("CINEMORA video generation error:", error);
+
+      if (statusElement) {
+        statusElement.textContent = error.message || "Video generation failed.";
+      }
+
+      alert(error.message || "Unable to generate this video clip.");
+
+      videoButton.disabled = false;
+      videoButton.textContent = "Try Again";
+    }
+
+    return;
+  }
+
+  // IMPROVE SCENE
+
+  const editButton = event.target.closest(".edit-scene-button");
+
+  if (!editButton || !currentFilm) return;
+
+  const sceneIndex = Number(editButton.dataset.sceneIndex);
   const scene = currentFilm.scenes[sceneIndex];
 
   if (!scene) return;
@@ -467,8 +532,8 @@ scenesList.addEventListener("click", async event => {
 
   if (!instruction || !instruction.trim()) return;
 
-  button.disabled = true;
-  button.textContent = "Improving...";
+  editButton.disabled = true;
+  editButton.textContent = "Improving...";
 
   try {
     const result = await apiRequest(API_URL, {
@@ -490,18 +555,16 @@ scenesList.addEventListener("click", async event => {
     }
 
     currentFilm.scenes[sceneIndex] = result.scene;
-
     currentFilm.updatedAt = new Date().toISOString();
 
     renderScenes(currentFilm.scenes);
 
   } catch (error) {
     console.error(error);
-
     alert(error.message || "Unable to improve this scene.");
 
-    button.disabled = false;
-    button.textContent = "Improve this scene";
+    editButton.disabled = false;
+    editButton.textContent = "Improve this scene";
   }
 });
 
@@ -567,7 +630,6 @@ saveButton.addEventListener("click", () => {
   }
 
   alert("Your project has been saved on this device.");
-
   renderProjects();
 });
 
@@ -590,14 +652,12 @@ function renderProjects() {
       <span>▤</span>
       <h2>Your library awaits.</h2>
       <p>Create your first film to get started.</p>
-
       <button class="secondary-button" data-go-studio>
         Create a Film
       </button>
     `;
 
     if (library) library.innerHTML = "";
-
     return;
   }
 
@@ -605,44 +665,30 @@ function renderProjects() {
 
   if (!library) {
     library = document.createElement("div");
-
     library.id = "project-library";
-
     library.style.display = "grid";
-
-    library.style.gridTemplateColumns =
-      "repeat(auto-fit, minmax(220px, 1fr))";
-
+    library.style.gridTemplateColumns = "repeat(auto-fit, minmax(220px, 1fr))";
     library.style.gap = "15px";
-
     emptyState.after(library);
   }
 
   library.innerHTML = savedProjects.map(project => `
     <article class="character-card">
-
       <strong>${escapeHTML(project.title || "Untitled Film")}</strong>
-
       <p>${escapeHTML(project.logline || "No synopsis available.")}</p>
-
       <p>${escapeHTML(project.settings?.genre || "Film")}</p>
 
       <button
         class="secondary-button open-project-button"
         data-project-id="${escapeHTML(project.id)}"
         type="button"
-      >
-        Open Project
-      </button>
+      >Open Project</button>
 
       <button
         class="secondary-button delete-project-button"
         data-project-id="${escapeHTML(project.id)}"
         type="button"
-      >
-        Delete
-      </button>
-
+      >Delete</button>
     </article>
   `).join("");
 }
@@ -663,13 +709,9 @@ document.getElementById("projects-page").addEventListener("click", event => {
     if (!project) return;
 
     currentFilm = project;
-
     renderFilm(currentFilm);
-
     resultsSection.hidden = false;
-
     openPage("studio");
-
     return;
   }
 
@@ -681,7 +723,6 @@ document.getElementById("projects-page").addEventListener("click", event => {
     );
 
     saveProjects();
-
     renderProjects();
   }
 });
