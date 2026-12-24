@@ -353,6 +353,7 @@ function renderCharacters(characters) {
   `).join("");
 }
 
+
 // =========================================
 // 11. RENDER SCENES + VIDEO BUTTON
 // =========================================
@@ -402,7 +403,12 @@ function renderScenes(scenes) {
 
       ${
         scene.videoPrompt
-          ? `<p><strong>Video prompt:</strong> ${escapeHTML(scene.videoPrompt)}</p>`
+          ? `
+            <div class="scene-video-prompt">
+              <strong>Video prompt:</strong>
+              <p>${escapeHTML(scene.videoPrompt)}</p>
+            </div>
+          `
           : ""
       }
 
@@ -415,8 +421,12 @@ function renderScenes(scenes) {
           ? `
             <div class="scene-video-result">
               <h5>YOUR GENERATED VIDEO</h5>
+
               <video controls playsinline preload="metadata">
-                <source src="${escapeHTML(scene.videoClip.url)}" type="video/mp4">
+                <source
+                  src="${escapeHTML(scene.videoClip.url)}"
+                  type="video/mp4"
+                >
                 Your browser does not support video playback.
               </video>
             </div>
@@ -424,25 +434,37 @@ function renderScenes(scenes) {
           : ""
       }
 
-      <p class="video-generation-status" id="video-status-${index}"></p>
-
       <button
-        class="secondary-button generate-video-button"
+        class="generate-video-button"
         data-scene-index="${index}"
         type="button"
       >
-        ${scene.videoClip?.url ? "Regenerate Video Clip" : "Generate Video Clip"}
+        <span class="video-button-icon">▶</span>
+        <span>
+          ${scene.videoClip?.url
+            ? "REGENERATE VIDEO"
+            : "GENERATE VIDEO CLIP"}
+        </span>
       </button>
+
+      <p
+        class="video-generation-status"
+        id="video-status-${index}"
+        aria-live="polite"
+      ></p>
 
       <button
         class="secondary-button edit-scene-button"
         data-scene-index="${index}"
         type="button"
-      >Improve this scene</button>
+      >
+        Improve This Scene
+      </button>
 
     </article>
   `).join("");
 }
+
 
 // =========================================
 // 12. SCENE ACTIONS: VIDEO + IMPROVEMENT
