@@ -1,9 +1,7 @@
 
-import { generateWanClip } from "./video-engine.js";
-
 /* =========================================
    CINEMORA — APPLICATION ENGINE
-   AI Film Generation + Video Production
+   AI FILM GENERATION + VIDEO PRODUCTION
 ========================================= */
 
 const API_URL = "/.netlify/functions/generate-film";
@@ -11,6 +9,7 @@ const STORAGE_KEY = "cinemora_projects_v1";
 
 let currentFilm = null;
 let savedProjects = loadProjects();
+
 const activeVideoJobs = new Set();
 
 // =========================================
@@ -53,17 +52,20 @@ function escapeHTML(value) {
 // =========================================
 
 const navigationButtons = document.querySelectorAll(
-  ".nav-item[data-page]"
+  ".main-nav .nav-item[data-page]"
 );
 
 function openPage(pageName) {
+  const targetPage = document.getElementById(`${pageName}-page`);
+
+  if (!targetPage) {
+    console.error("CINEMORA page not found:", pageName);
+    return;
+  }
+
   document.querySelectorAll(".page").forEach(page => {
     page.classList.remove("active");
   });
-
-  const targetPage = document.getElementById(`${pageName}-page`);
-
-  if (!targetPage) return;
 
   targetPage.classList.add("active");
 
@@ -85,13 +87,17 @@ function openPage(pageName) {
 }
 
 navigationButtons.forEach(button => {
-  button.addEventListener("click", () => {
+  button.addEventListener("click", event => {
+    event.preventDefault();
     openPage(button.dataset.page);
   });
 });
 
+// Buttons that return to the studio
 document.addEventListener("click", event => {
-  if (event.target.closest("[data-go-studio]")) {
+  const studioButton = event.target.closest("[data-go-studio]");
+
+  if (studioButton) {
     openPage("studio");
   }
 });
@@ -213,6 +219,7 @@ async function generateFilm(filmRequest) {
 
     currentFilm = {
       ...result.film,
+      id: result.film.id || crypto.randomUUID(),
       settings: filmRequest,
       updatedAt: new Date().toISOString()
     };
@@ -375,10 +382,7 @@ function renderScenes(scenes) {
         ${scene.videoClip?.url ? "Regenerate Video Clip" : "Generate Video Clip"}
       </button>
 
-      <p
-        class="video-generation-status"
-        aria-live="polite"
-      ></p>
+      <p class="video-generation-status" aria-live="polite"></p>
 
       ${
         scene.videoClip?.url
@@ -467,7 +471,6 @@ scenesList.addEventListener("click", async event => {
       throw new Error("The improved scene was not returned.");
     }
 
-    // A changed scene needs a fresh video clip.
     currentFilm.scenes[sceneIndex] = {
       ...result.scene,
       videoClip: null
@@ -500,14 +503,15 @@ scenesList.addEventListener("click", async event => {
   const sceneIndex = Number(button.dataset.sceneIndex);
   const scene = currentFilm.scenes[sceneIndex];
 
-  if (!scene) return;
-
-  if (activeVideoJobs.has(sceneIndex)) return;
+  if (!scene || activeVideoJobs.has(sceneIndex)) return;
 
   const sceneCard = button.closest(".scene-card");
   const status = sceneCard.querySelector(".video-generation-status");
 
-  const prompt = scene.videoPrompt || scene.description || scene.action;
+  const prompt =
+    scene.videoPrompt ||
+    scene.description ||
+    scene.action;
 
   if (!prompt) {
     alert("This scene does not have a video prompt.");
@@ -520,7 +524,10 @@ scenesList.addEventListener("click", async event => {
   button.textContent = "Generating...";
 
   try {
-    status.textContent = "Preparing your video generation request...";
+    status.textContent = "Loading video engine...";
+
+    // Load the video engine only when needed.
+    const { generateWanClip } = await import("./video-engine.js");
 
     const clip = await generateWanClip(
       prompt,
@@ -538,7 +545,6 @@ scenesList.addEventListener("click", async event => {
     currentFilm.updatedAt = new Date().toISOString();
 
     updateSavedProject();
-
     renderScenes(currentFilm.scenes);
 
   } catch (error) {
@@ -626,31 +632,35 @@ saveButton.addEventListener("click", () => {
 
 function renderProjects() {
   const projectsPage = document.getElementById("projects-page");
-  const emptyState = projectsPage?.querySelector(".empty-state");
 
-  if (!emptyState) return;
+  if (!projectsPage) return;
+
+  const emptyState = projectsPage.querySelector(".empty-state");
 
   let library = document.getElementById("project-library");
 
   if (!savedProjects.length) {
-    emptyState.style.display = "flex";
+    if (library) library.remove();
 
-    emptyState.innerHTML = `
-      <span>▤</span>
-      <h2>Your library awaits.</h2>
-      <p>Create your first film to get started.</p>
+    if (emptyState) {
+      emptyState.style.display = "flex";
+      emptyState.innerHTML = `
+        <span>▤</span>
+        <h2>Your library awaits.</h2>
+        <p>Create your first film to get started.</p>
 
-      <button class="secondary-button" data-go-studio>
-        Create a Film
-      </button>
-    `;
-
-    if (library) library.innerHTML = "";
+        <button class="secondary-button" data-go-studio>
+          Create a Film
+        </button>
+      `;
+    }
 
     return;
   }
 
-  emptyState.style.display = "none";
+  if (emptyState) {
+    emptyState.style.display = "none";
+  }
 
   if (!library) {
     library = document.createElement("div");
@@ -660,7 +670,7 @@ function renderProjects() {
       "repeat(auto-fit, minmax(220px, 1fr))";
     library.style.gap = "15px";
 
-    emptyState.after(library);
+    projectsPage.appendChild(library);
   }
 
   library.innerHTML = savedProjects.map(project => `
