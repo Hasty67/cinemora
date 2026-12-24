@@ -806,3 +806,79 @@ select option {
     scroll-behavior: auto !important;
   }
 }
+
+/* =========================================
+   CINEMORA — PREMIUM VIDEO GENERATION BUTTON
+========================================= */
+
+.generate-video-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 58px;
+  margin: 24px 0 12px;
+  padding: 16px 22px;
+
+  background: linear-gradient(110deg, #c99e51, #f1d69b);
+  color: #100e0a;
+
+  border: 1px solid #e8c77e;
+  border-radius: 8px;
+
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 1.5px;
+
+  cursor: pointer;
+  opacity: 1;
+  visibility: visible;
+
+  transition: all 0.25s ease;
+}
+
+.generate-video-button:hover {
+  transform: translateY(-3px);
+  box-shadow: 0 10px 30px rgba(214, 173, 98, 0.25);
+  background: linear-gradient(110deg, #e0b86f, #ffe5ad);
+}
+
+.generate-video-button:disabled {
+  opacity: 0.65;
+  cursor: wait;
+  transform: none;
+}
+
+.video-button-icon {
+  font-size: 17px;
+}
+
+.video-generation-status {
+  color: #e4c17b;
+  font-size: 12px;
+  margin: 12px 0;
+  line-height: 1.6;
+}
+
+.scene-video-result {
+  margin: 20px 0;
+  padding: 16px;
+  background: #090909;
+  border: 1px solid rgba(214, 173, 98, 0.3);
+  border-radius: 10px;
+}
+
+.scene-video-result h5 {
+  color: #e4c17b;
+  margin-bottom: 12px;
+}
+
+.scene-video-result video {
+  width: 100%;
+  max-width: 650px;
+  display: block;
+  border-radius: 8px;
+  background: #000;
+}
