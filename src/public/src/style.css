@@ -806,3 +806,75 @@ select option {
     scroll-behavior: auto !important;
   }
 }
+/* =========================================
+   CINEMORA — VIDEO GENERATION CONTROLS
+========================================= */
+
+.generate-video-button {
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 48px;
+  margin-top: 18px;
+  padding: 12px 18px;
+
+  background: linear-gradient(110deg, #c99e51, #efd59c);
+  color: #15120c;
+
+  border: 1px solid var(--gold);
+  border-radius: 8px;
+
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 1px;
+
+  cursor: pointer;
+  visibility: visible !important;
+  opacity: 1 !important;
+  transition: 0.25s ease;
+}
+
+.generate-video-button:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 8px 25px rgba(214,173,98,0.2);
+}
+
+.generate-video-button:disabled {
+  opacity: 0.6 !important;
+  cursor: wait;
+  transform: none;
+}
+
+.edit-scene-button {
+  margin-top: 18px;
+}
+
+.video-generation-status {
+  color: var(--gold-light) !important;
+  font-size: 12px !important;
+  margin-top: 12px !important;
+}
+
+.scene-video-result {
+  margin-top: 20px;
+  padding: 15px;
+  background: #090909;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.scene-video-result h5 {
+  color: var(--gold-light);
+  margin-bottom: 12px;
+  font-size: 14px;
+}
+
+.scene-video-result video {
+  display: block;
+  width: 100%;
+  max-width: 600px;
+  border-radius: 10px;
+  background: #000;
+}
