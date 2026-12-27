@@ -1,19 +1,41 @@
-
-import { Client } from "https://cdn.jsdelivr.net/npm/@gradio/client/dist/index.min.js";
+import { Client } from "https://esm.sh/@gradio/client";
 
 const SPACE_ID = "Upsampler/wan-2-2-5b-video";
 
 let connectedClient = null;
+let connectionPromise = null;
+
+// =========================================
+// 1. CONNECT TO VIDEO ENGINE
+// =========================================
 
 async function connectToVideoEngine(onStatus) {
   if (connectedClient) return connectedClient;
 
-  onStatus?.("Connecting to the video engine...");
+  if (connectionPromise) return connectionPromise;
 
-  connectedClient = await Client.connect(SPACE_ID);
+  onStatus?.("Connecting to CINEMORA video engine...");
 
-  return connectedClient;
+  connectionPromise = (async () => {
+    try {
+      const client = await Client.connect(SPACE_ID);
+      connectedClient = client;
+      onStatus?.("Video engine connected!");
+      return client;
+    } catch (error) {
+      connectionPromise = null;
+      throw new Error(
+        `Could not connect to video engine: ${error.message}`
+      );
+    }
+  })();
+
+  return connectionPromise;
 }
+
+// =========================================
+// 2. VIDEO DIMENSIONS
+// =========================================
 
 function getDimensions(format) {
   switch (format) {
@@ -32,76 +54,95 @@ function getDimensions(format) {
   }
 }
 
-export async function generateWanClip(prompt, format, onStatus) {
+// =========================================
+// 3. GENERATE VIDEO CLIP
+// =========================================
+
+export async function generateWanClip(prompt, format = "16:9", onStatus) {
   if (!prompt || typeof prompt !== "string" || prompt.trim().length < 5) {
-    throw new Error("A detailed video prompt is required.");
+    throw new Error("Please provide a detailed video prompt.");
   }
 
-  const client = await connectToVideoEngine(onStatus);
-  const dimensions = getDimensions(format);
+  try {
+    const client = await connectToVideoEngine(onStatus);
+    const dimensions = getDimensions(format);
 
-  onStatus?.("Joining the video generation queue...");
+    onStatus?.("Joining the video generation queue...");
 
-  const job = client.submit("/generate_video", [
-    null,
-    prompt.trim(),
-    dimensions.height,
-    dimensions.width,
-    "blurry, distorted, low quality, flickering, malformed anatomy",
-    2,
-    0,
-    4,
-    44,
-    true
-  ]);
+    const job = client.submit("/generate_video", [
+      null,
+      prompt.trim(),
+      dimensions.height,
+      dimensions.width,
+      "blurry, distorted, low quality, flickering, malformed anatomy",
+      2,
+      0,
+      4,
+      44,
+      true
+    ]);
 
-  let videoResult = null;
+    let videoResult = null;
 
-  for await (const message of job) {
-    if (message.type === "status") {
-      const position = Number.isInteger(message.position)
-        ? message.position + 1
-        : null;
+    for await (const message of job) {
+      if (message.type === "status") {
+        const position = Number.isInteger(message.position)
+          ? message.position + 1
+          : null;
 
-      if (message.stage === "pending") {
-        onStatus?.(
-          position
-            ? `Waiting in queue — position ${position}...`
-            : "Waiting for GPU availability..."
-        );
-      } else if (message.stage === "generating") {
-        onStatus?.("Generating your video clip...");
-      } else if (message.stage === "error") {
-        throw new Error(message.message || "Video generation failed.");
+        if (message.stage === "pending") {
+          onStatus?.(
+            position
+              ? `Waiting in queue — position ${position}...`
+              : "Waiting for GPU availability..."
+          );
+        }
+
+        if (message.stage === "generating") {
+          onStatus?.("Generating your cinematic video...");
+        }
+
+        if (message.stage === "error") {
+          throw new Error(
+            message.message || "The video engine encountered an error."
+          );
+        }
+      }
+
+      if (message.type === "data") {
+        videoResult = message.data;
       }
     }
 
-    if (message.type === "data") {
-      videoResult = message.data;
+    if (!Array.isArray(videoResult) || !videoResult[0]) {
+      throw new Error("The video engine returned no video file.");
     }
+
+    const videoFile = videoResult[0];
+
+    const videoUrl =
+      typeof videoFile === "string"
+        ? videoFile
+        : videoFile.url || null;
+
+    if (!videoUrl) {
+      throw new Error("Video generated, but its file URL is missing.");
+    }
+
+    onStatus?.("Your video clip is ready!");
+
+    return {
+      url: videoUrl,
+      seed: videoResult[1] ?? null,
+      duration: 2,
+      format
+    };
+
+  } catch (error) {
+    console.error("CINEMORA video generation error:", error);
+
+    throw new Error(
+      error.message || "Something went wrong while generating your video."
+    );
   }
-
-  if (!Array.isArray(videoResult) || !videoResult[0]) {
-    throw new Error("The video engine returned no video file.");
-  }
-
-  const videoFile = videoResult[0];
-
-  const videoUrl =
-    typeof videoFile === "string"
-      ? videoFile
-      : videoFile.url || null;
-
-  if (!videoUrl) {
-    throw new Error("The video was generated but its file URL was missing.");
-  }
-
-  onStatus?.("Your video clip is ready!");
-
-  return {
-    url: videoUrl,
-    seed: videoResult[1] ?? null,
-    duration: 2,
-    format: format || "16:9"
-  };
 }
