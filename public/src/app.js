@@ -1,76 +1,93 @@
 
 /* =========================================
-   CINEMORA — APPLICATION ENGINE
-   AI Screenplay + Video Generation
+   CINEMORA — STABLE APPLICATION ENGINE
+   Cloudflare AI + Hugging Face Video
 ========================================= */
-
-import { generateWanClip } from "./video-engine.js";
 
 const API_URL = "/api/generate-film";
 const STORAGE_KEY = "cinemora_projects_v1";
 
 let currentFilm = null;
 let savedProjects = loadProjects();
-let generationInProgress = false;
+const activeVideoJobs = new Set();
 
 // =========================================
 // 1. DOM ELEMENTS
 // =========================================
 
-const filmForm = document.getElementById("film-form");
-const generateButton = document.getElementById("generate-button");
-const previewVisual = document.getElementById("preview-visual");
-const previewStatus = document.getElementById("preview-status");
-const resultsSection = document.getElementById("results-section");
-const filmTitle = document.getElementById("film-title");
-const filmLogline = document.getElementById("film-logline");
-const filmDetails = document.getElementById("film-details");
-const charactersList = document.getElementById("characters-list");
-const scenesList = document.getElementById("scenes-list");
-const sceneCount = document.getElementById("scene-count");
-const saveButton = document.getElementById("save-project");
+const $ = id => document.getElementById(id);
+
+const filmForm = $("film-form");
+const generateButton = $("generate-button");
+
+const previewVisual = $("preview-visual");
+const previewStatus = $("preview-status");
+
+const resultsSection = $("results-section");
+const filmTitle = $("film-title");
+const filmLogline = $("film-logline");
+const filmDetails = $("film-details");
+
+const charactersList = $("characters-list");
+const scenesList = $("scenes-list");
+const sceneCount = $("scene-count");
+
+const saveButton = $("save-project");
 
 // =========================================
 // 2. SECURITY
 // =========================================
 
 function escapeHTML(value) {
-  return String(value ?? "").replace(/[&<>"']/g, character => ({
+  return String(value ?? "").replace(/[&<>"']/g, char => ({
     "&": "&amp;",
     "<": "&lt;",
     ">": "&gt;",
     '"': "&quot;",
     "'": "&#39;"
-  })[character]);
+  })[char]);
 }
 
 // =========================================
 // 3. NAVIGATION
 // =========================================
 
-const navigationButtons = document.querySelectorAll(".nav-item[data-page]");
+const navigationButtons = document.querySelectorAll(
+  ".main-nav .nav-item[data-page]"
+);
 
 function openPage(pageName) {
+  const target = $(`${pageName}-page`);
+
+  if (!target) {
+    console.error("Page not found:", pageName);
+    return;
+  }
+
   document.querySelectorAll(".page").forEach(page => {
     page.classList.remove("active");
   });
 
-  const target = document.getElementById(`${pageName}-page`);
-  if (!target) return;
-
   target.classList.add("active");
 
   navigationButtons.forEach(button => {
-    button.classList.toggle("active", button.dataset.page === pageName);
+    button.classList.toggle(
+      "active",
+      button.dataset.page === pageName
+    );
   });
 
-  if (pageName === "projects") renderProjects();
+  if (pageName === "projects") {
+    renderProjects();
+  }
 
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
 navigationButtons.forEach(button => {
-  button.addEventListener("click", () => openPage(button.dataset.page));
+  button.addEventListener("click", () => {
+    openPage(button.dataset.page);
+  });
 });
 
 document.addEventListener("click", event => {
@@ -80,7 +97,7 @@ document.addEventListener("click", event => {
 });
 
 // =========================================
-// 4. PREVIEW AND PROGRESS
+// 4. PREVIEW
 // =========================================
 
 function setPreview(message, status = "WAITING") {
@@ -93,200 +110,168 @@ function setPreview(message, status = "WAITING") {
   `;
 }
 
-function updateProgress(message, status = "GENERATING") {
-  previewStatus.textContent = status;
-
-  previewVisual.innerHTML = `
-    <div class="preview-symbol">✦</div>
-    <h3>${escapeHTML(message)}</h3>
-    <p>CINEMORA is developing your film. This may take several minutes.</p>
-  `;
-}
-
-function setLoading(loading) {
-  generationInProgress = loading;
+function setLoading(loading, message = "Creating your film...") {
   generateButton.disabled = loading;
 
   generateButton.innerHTML = loading
-    ? "<span>✦</span> CREATING YOUR FILM... <span>◌</span>"
+    ? `<span>✦</span> ${escapeHTML(message)} <span>◌</span>`
     : "<span>✦</span> GENERATE MY FILM <span>→</span>";
 }
 
 // =========================================
-// 5. API HELPER
+// 5. CLOUDFLARE API
 // =========================================
 
-async function apiRequest(url, payload) {
-  const response = await fetch(url, {
+async function apiRequest(payload) {
+  const response = await fetch(API_URL, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: {
+      "Content-Type": "application/json"
+    },
     body: JSON.stringify(payload),
     cache: "no-store"
   });
 
   const raw = await response.text();
+
   let result;
 
   try {
     result = JSON.parse(raw);
   } catch {
     throw new Error(
-      response.status === 504
-        ? "The AI request took too long."
-        : `The server returned an invalid response (${response.status}).`
+      `Server returned an invalid response (${response.status}).`
     );
   }
 
   if (!response.ok) {
-    throw new Error(result.error || `Request failed (${response.status}).`);
+    throw new Error(
+      result.error || `Request failed (${response.status}).`
+    );
   }
 
   return result;
 }
 
 // =========================================
-// 6. GENERATE SCENES IN PARALLEL BATCHES
-// =========================================
-
-async function generateScenesInBatches(outline, totalScenes, filmRequest) {
-  const scenes = [];
-  const batchSize = 3;
-
-  for (let start = 0; start < totalScenes; start += batchSize) {
-    const end = Math.min(start + batchSize, totalScenes);
-    const batchNumber = Math.floor(start / batchSize) + 1;
-    const totalBatches = Math.ceil(totalScenes / batchSize);
-
-    updateProgress(
-      totalBatches === 1
-        ? `Developing all ${totalScenes} scenes together...`
-        : `Developing scenes ${start + 1}–${end} of ${totalScenes}...`,
-      `SCENE BATCH ${batchNumber}/${totalBatches}`
-    );
-
-    const requests = [];
-
-    for (let sceneIndex = start; sceneIndex < end; sceneIndex++) {
-      requests.push(
-        apiRequest(API_URL, {
-          action: "generate-scene",
-          outline,
-          sceneIndex,
-          totalScenes,
-          settings: filmRequest,
-          previousScenes: scenes
-        }).then(result => {
-          if (!result.scene || !result.scene.title || !result.scene.description) {
-            throw new Error(`The AI returned an incomplete scene ${sceneIndex + 1}.`);
-          }
-
-          return { sceneIndex, scene: result.scene };
-        })
-      );
-    }
-
-    const completedBatch = await Promise.all(requests);
-
-    completedBatch
-      .sort((a, b) => a.sceneIndex - b.sceneIndex)
-      .forEach(item => {
-        scenes[item.sceneIndex] = item.scene;
-      });
-  }
-
-  return scenes;
-}
-
-// =========================================
-// 7. FILM FORM
+// 6. FORM SUBMISSION
 // =========================================
 
 filmForm.addEventListener("submit", async event => {
   event.preventDefault();
 
-  if (generationInProgress) return;
+  if (generateButton.disabled) return;
 
-  const formData = new FormData(filmForm);
-  const visualStyle = String(formData.get("visualStyle") || "");
+  const data = new FormData(filmForm);
 
-  const filmRequest = {
-    prompt: String(formData.get("prompt") || "").trim(),
-    genre: String(formData.get("genre") || ""),
-    style: visualStyle,
-    visualStyle,
-    duration: String(formData.get("duration") || ""),
-    format: String(formData.get("format") || ""),
-    extraDetails: String(formData.get("extraDetails") || "").trim()
+  const settings = {
+    prompt: String(data.get("prompt") || "").trim(),
+    genre: String(data.get("genre") || ""),
+    visualStyle: String(data.get("visualStyle") || ""),
+    duration: String(data.get("duration") || ""),
+    format: String(data.get("format") || ""),
+    extraDetails: String(data.get("extraDetails") || "").trim()
   };
 
-  if (filmRequest.prompt.length < 10) {
-    alert("Please describe your film idea in at least 10 characters.");
+  if (settings.prompt.length < 10) {
+    alert("Please describe your film in at least 10 characters.");
     return;
   }
 
-  if (filmRequest.prompt.length > 3000) {
-    alert("Your film description is too long.");
-    return;
-  }
-
-  await generateFilm(filmRequest);
+  await generateFilm(settings);
 });
 
 // =========================================
-// 8. FILM GENERATION
+// 7. COMPLETE FILM GENERATION
 // =========================================
 
-async function generateFilm(filmRequest) {
-  setLoading(true);
+async function generateFilm(settings) {
+  setLoading(true, "DEVELOPING YOUR STORY...");
   resultsSection.hidden = true;
   currentFilm = null;
 
   try {
-    updateProgress("Creating your film outline...", "AI DIRECTOR");
+    setPreview("Your story is being developed.", "AI DIRECTOR");
 
-    const outlineResult = await apiRequest(API_URL, {
-      ...filmRequest,
-      action: "generate-outline"
+    // STAGE 1: Generate outline
+
+    const outlineResult = await apiRequest({
+      action: "generate-outline",
+      ...settings
     });
+
+    if (!outlineResult.outline) {
+      throw new Error("The AI did not return a film outline.");
+    }
 
     const outline = outlineResult.outline;
     const totalScenes = outlineResult.totalScenes;
 
-    if (
-      !outline ||
-      !Number.isInteger(totalScenes) ||
-      totalScenes < 1 ||
-      !Array.isArray(outline.scenePlan) ||
-      outline.scenePlan.length !== totalScenes
-    ) {
-      throw new Error("The AI returned an incomplete film outline.");
-    }
-
-    const scenes = await generateScenesInBatches(
-      outline,
-      totalScenes,
-      filmRequest
-    );
-
-    if (scenes.length !== totalScenes || scenes.some(scene => !scene)) {
-      throw new Error("CINEMORA could not complete every scene. Please retry.");
+    if (!Number.isInteger(totalScenes) || totalScenes < 1) {
+      throw new Error("The AI returned an invalid scene count.");
     }
 
     currentFilm = {
-      ...outline,
-      scenes,
-      settings: filmRequest,
+      id: crypto.randomUUID(),
+      title: outline.title || "Untitled Film",
+      tagline: outline.tagline || "",
+      logline: outline.logline || "",
+      synopsis: outline.synopsis || "",
+      characters: outline.characters || [],
+      scenes: [],
+      settings,
       updatedAt: new Date().toISOString()
     };
 
     renderFilm(currentFilm);
+    resultsSection.hidden = false;
+
+    // STAGE 2: Generate scenes one by one
+
+    for (let index = 0; index < totalScenes; index++) {
+      setLoading(
+        true,
+        `CREATING SCENE ${index + 1}/${totalScenes}...`
+      );
+
+      previewStatus.textContent =
+        `SCENE ${index + 1} OF ${totalScenes}`;
+
+      setPreview(
+        `Writing scene ${index + 1} of ${totalScenes}...`,
+        "SCREENPLAY"
+      );
+
+      const sceneResult = await apiRequest({
+        action: "generate-scene",
+        outline,
+        sceneIndex: index,
+        totalScenes,
+        settings,
+        previousScenes: currentFilm.scenes
+      });
+
+      if (!sceneResult.scene) {
+        throw new Error(`Scene ${index + 1} was not returned.`);
+      }
+
+      currentFilm.scenes.push(sceneResult.scene);
+
+      currentFilm.updatedAt = new Date().toISOString();
+
+      renderFilm(currentFilm);
+
+      resultsSection.hidden = false;
+    }
+
+    // STAGE 3: Complete
 
     previewStatus.textContent = "SCREENPLAY READY";
 
     previewVisual.innerHTML = `
       <div class="preview-symbol">✦</div>
-      <h3>${escapeHTML(currentFilm.title || "Your Film")}</h3>
-      <p>Your complete screenplay is ready. Explore your scenes below.</p>
+      <h3>${escapeHTML(currentFilm.title)}</h3>
+      <p>Your screenplay is complete. You can now improve scenes or generate video clips.</p>
     `;
 
     resultsSection.hidden = false;
@@ -297,8 +282,10 @@ async function generateFilm(filmRequest) {
     });
 
   } catch (error) {
-    console.error("CINEMORA generation error:", error);
-    setPreview("We couldn't complete your film yet.", "ERROR");
+    console.error("CINEMORA film generation error:", error);
+
+    setPreview("Your film could not be completed.", "ERROR");
+
     alert(error.message || "Film generation failed.");
 
   } finally {
@@ -307,20 +294,20 @@ async function generateFilm(filmRequest) {
 }
 
 // =========================================
-// 9. RENDER COMPLETE FILM
+// 8. RENDER FILM
 // =========================================
 
 function renderFilm(film) {
   filmTitle.textContent = film.title || "Untitled Film";
 
   filmLogline.textContent =
-    film.logline || film.synopsis || "Your original film.";
+    film.logline || film.synopsis || "";
 
   const settings = film.settings || {};
 
   filmDetails.innerHTML = `
     <span>${escapeHTML(settings.genre || "Film")}</span>
-    <span>${escapeHTML(settings.visualStyle || settings.style || "Cinematic")}</span>
+    <span>${escapeHTML(settings.visualStyle || "Cinematic")}</span>
     <span>${escapeHTML(settings.duration || "")}</span>
     <span>${escapeHTML(settings.format || "")}</span>
   `;
@@ -330,12 +317,13 @@ function renderFilm(film) {
 }
 
 // =========================================
-// 10. RENDER CHARACTERS
+// 9. CHARACTERS
 // =========================================
 
 function renderCharacters(characters) {
   if (!characters.length) {
-    charactersList.innerHTML = "<p>No character profiles were returned.</p>";
+    charactersList.innerHTML =
+      "<p>No character profiles were returned.</p>";
     return;
   }
 
@@ -353,16 +341,15 @@ function renderCharacters(characters) {
   `).join("");
 }
 
-
 // =========================================
-// 11. RENDER SCENES + VIDEO BUTTON
+// 10. SCENES
 // =========================================
 
 function renderScenes(scenes) {
   sceneCount.textContent = `${scenes.length} scenes`;
 
   if (!scenes.length) {
-    scenesList.innerHTML = "<p>No scenes were returned by the AI.</p>";
+    scenesList.innerHTML = "<p>Your scenes are being created...</p>";
     return;
   }
 
@@ -377,15 +364,7 @@ function renderScenes(scenes) {
 
       ${
         scene.dialogue
-          ? `<p><strong>Dialogue:</strong> ${escapeHTML(
-              Array.isArray(scene.dialogue)
-                ? scene.dialogue.map(line =>
-                    typeof line === "string"
-                      ? line
-                      : `${line.character || "Character"}: ${line.line || line.text || ""}`
-                  ).join(" | ")
-                : scene.dialogue
-            )}</p>`
+          ? `<p><strong>Dialogue:</strong> ${escapeHTML(scene.dialogue)}</p>`
           : ""
       }
 
@@ -403,12 +382,7 @@ function renderScenes(scenes) {
 
       ${
         scene.videoPrompt
-          ? `
-            <div class="scene-video-prompt">
-              <strong>Video prompt:</strong>
-              <p>${escapeHTML(scene.videoPrompt)}</p>
-            </div>
-          `
+          ? `<p><strong>Video prompt:</strong> ${escapeHTML(scene.videoPrompt)}</p>`
           : ""
       }
 
@@ -416,182 +390,45 @@ function renderScenes(scenes) {
         ${escapeHTML(scene.duration || "Duration not specified")}
       </p>
 
-      ${
-        scene.videoClip?.url
-          ? `
-            <div class="scene-video-result">
-              <h5>YOUR GENERATED VIDEO</h5>
-
-              <video controls playsinline preload="metadata">
-                <source
-                  src="${escapeHTML(scene.videoClip.url)}"
-                  type="video/mp4"
-                >
-                Your browser does not support video playback.
-              </video>
-            </div>
-          `
-          : ""
-      }
-
-      <button
-        class="generate-video-button"
-        data-scene-index="${index}"
-        type="button"
-      >
-        <span class="video-button-icon">▶</span>
-        <span>
-          ${scene.videoClip?.url
-            ? "REGENERATE VIDEO"
-            : "GENERATE VIDEO CLIP"}
-        </span>
-      </button>
-
-      <p
-        class="video-generation-status"
-        id="video-status-${index}"
-        aria-live="polite"
-      ></p>
-
       <button
         class="secondary-button edit-scene-button"
         data-scene-index="${index}"
         type="button"
       >
-        Improve This Scene
+        Improve this scene
       </button>
+
+      <button
+        class="secondary-button generate-video-button"
+        data-scene-index="${index}"
+        type="button"
+      >
+        ${scene.videoClip?.url ? "Regenerate Video Clip" : "Generate Video Clip"}
+      </button>
+
+      <p class="video-generation-status" aria-live="polite"></p>
+
+      ${
+        scene.videoClip?.url
+          ? `
+            <div class="scene-video-result">
+              <h5>Generated Scene</h5>
+              <video controls playsinline preload="metadata"
+                style="width:100%;max-width:600px;border-radius:12px;">
+                <source src="${escapeHTML(scene.videoClip.url)}" type="video/mp4">
+              </video>
+              <p>Video clip generated successfully.</p>
+            </div>
+          `
+          : ""
+      }
 
     </article>
   `).join("");
 }
 
-
 // =========================================
-// 12. SCENE ACTIONS: VIDEO + IMPROVEMENT
-// =========================================
-
-scenesList.addEventListener("click", async event => {
-
-  // VIDEO GENERATION
-
-  const videoButton = event.target.closest(".generate-video-button");
-
-  if (videoButton) {
-    if (!currentFilm) return;
-
-    const sceneIndex = Number(videoButton.dataset.sceneIndex);
-    const scene = currentFilm.scenes[sceneIndex];
-
-    if (!scene) return;
-
-    const prompt = String(scene.videoPrompt || "").trim();
-
-    if (prompt.length < 5) {
-      alert("This scene needs a detailed video prompt before generation.");
-      return;
-    }
-
-    const statusElement = document.getElementById(`video-status-${sceneIndex}`);
-
-    videoButton.disabled = true;
-    videoButton.textContent = "Connecting to video engine...";
-
-    try {
-      const format = currentFilm.settings?.format || "16:9";
-
-      const videoClip = await generateWanClip(
-        prompt,
-        format,
-        status => {
-          if (statusElement) {
-            statusElement.textContent = status;
-          }
-
-          videoButton.textContent = status || "Generating...";
-        }
-      );
-
-      currentFilm.scenes[sceneIndex].videoClip = videoClip;
-      currentFilm.updatedAt = new Date().toISOString();
-
-      renderScenes(currentFilm.scenes);
-
-      if (statusElement) {
-        statusElement.textContent = "Your video clip is ready!";
-      }
-
-    } catch (error) {
-      console.error("CINEMORA video generation error:", error);
-
-      if (statusElement) {
-        statusElement.textContent = error.message || "Video generation failed.";
-      }
-
-      alert(error.message || "Unable to generate this video clip.");
-
-      videoButton.disabled = false;
-      videoButton.textContent = "Try Again";
-    }
-
-    return;
-  }
-
-  // IMPROVE SCENE
-
-  const editButton = event.target.closest(".edit-scene-button");
-
-  if (!editButton || !currentFilm) return;
-
-  const sceneIndex = Number(editButton.dataset.sceneIndex);
-  const scene = currentFilm.scenes[sceneIndex];
-
-  if (!scene) return;
-
-  const instruction = window.prompt(
-    "How would you like to improve this scene?",
-    "Make this scene more cinematic and emotionally powerful."
-  );
-
-  if (!instruction || !instruction.trim()) return;
-
-  editButton.disabled = true;
-  editButton.textContent = "Improving...";
-
-  try {
-    const result = await apiRequest(API_URL, {
-      action: "improve-scene",
-
-      film: {
-        title: currentFilm.title,
-        genre: currentFilm.settings?.genre,
-        characters: currentFilm.characters
-      },
-
-      scene,
-      sceneIndex,
-      instruction: instruction.trim()
-    });
-
-    if (!result.scene) {
-      throw new Error("The improved scene was not returned.");
-    }
-
-    currentFilm.scenes[sceneIndex] = result.scene;
-    currentFilm.updatedAt = new Date().toISOString();
-
-    renderScenes(currentFilm.scenes);
-
-  } catch (error) {
-    console.error(error);
-    alert(error.message || "Unable to improve this scene.");
-
-    editButton.disabled = false;
-    editButton.textContent = "Improve this scene";
-  }
-});
-
-// =========================================
-// 13. PROJECT STORAGE
+// 11. SAVE STORAGE
 // =========================================
 
 function loadProjects() {
@@ -601,7 +438,6 @@ function loadProjects() {
     );
 
     return Array.isArray(projects) ? projects : [];
-
   } catch {
     return [];
   }
@@ -615,12 +451,28 @@ function saveProjects() {
     );
 
     return true;
-
   } catch (error) {
-    console.error("Project storage error:", error);
+    console.error("Storage error:", error);
     return false;
   }
 }
+
+function updateSavedProject() {
+  if (!currentFilm?.id) return;
+
+  const index = savedProjects.findIndex(
+    project => project.id === currentFilm.id
+  );
+
+  if (index !== -1) {
+    savedProjects[index] = currentFilm;
+    saveProjects();
+  }
+}
+
+// =========================================
+// 12. SAVE PROJECT BUTTON
+// =========================================
 
 saveButton.addEventListener("click", () => {
   if (!currentFilm) {
@@ -630,7 +482,6 @@ saveButton.addEventListener("click", () => {
 
   const project = {
     ...currentFilm,
-    id: currentFilm.id || crypto.randomUUID(),
     updatedAt: new Date().toISOString()
   };
 
@@ -647,79 +498,212 @@ saveButton.addEventListener("click", () => {
   }
 
   if (!saveProjects()) {
-    alert("Unable to save this project in your browser.");
+    alert("Unable to save your project on this device.");
     return;
   }
 
-  alert("Your project has been saved on this device.");
+  alert("Your project has been saved!");
   renderProjects();
 });
 
 // =========================================
-// 14. PROJECT LIBRARY
+// 13. IMPROVE SCENE
 // =========================================
 
-function renderProjects() {
-  const projectsPage = document.getElementById("projects-page");
-  const emptyState = projectsPage?.querySelector(".empty-state");
+scenesList.addEventListener("click", async event => {
+  const button = event.target.closest(".edit-scene-button");
 
-  if (!emptyState) return;
+  if (!button || !currentFilm) return;
 
-  let library = document.getElementById("project-library");
+  const index = Number(button.dataset.sceneIndex);
+  const scene = currentFilm.scenes[index];
 
-  if (!savedProjects.length) {
-    emptyState.style.display = "flex";
+  if (!scene) return;
 
-    emptyState.innerHTML = `
-      <span>▤</span>
-      <h2>Your library awaits.</h2>
-      <p>Create your first film to get started.</p>
-      <button class="secondary-button" data-go-studio>
-        Create a Film
-      </button>
-    `;
+  const instruction = window.prompt(
+    "How would you like to improve this scene?",
+    "Make this scene more cinematic and emotionally powerful."
+  );
 
-    if (library) library.innerHTML = "";
+  if (!instruction?.trim()) return;
+
+  button.disabled = true;
+  button.textContent = "Improving...";
+
+  try {
+    const result = await apiRequest({
+      action: "improve-scene",
+      film: {
+        title: currentFilm.title,
+        genre: currentFilm.settings?.genre,
+        characters: currentFilm.characters
+      },
+      scene,
+      sceneIndex: index,
+      instruction: instruction.trim()
+    });
+
+    if (!result.scene) {
+      throw new Error("The improved scene was not returned.");
+    }
+
+    currentFilm.scenes[index] = {
+      ...result.scene,
+      videoClip: null
+    };
+
+    currentFilm.updatedAt = new Date().toISOString();
+
+    updateSavedProject();
+    renderScenes(currentFilm.scenes);
+
+  } catch (error) {
+    console.error("Scene improvement error:", error);
+    alert(error.message || "Unable to improve this scene.");
+
+    button.disabled = false;
+    button.textContent = "Improve this scene";
+  }
+});
+
+// =========================================
+// 14. GENERATE VIDEO
+// =========================================
+
+scenesList.addEventListener("click", async event => {
+  const button = event.target.closest(".generate-video-button");
+
+  if (!button || !currentFilm) return;
+
+  const index = Number(button.dataset.sceneIndex);
+  const scene = currentFilm.scenes[index];
+
+  if (!scene || activeVideoJobs.has(index)) return;
+
+  const card = button.closest(".scene-card");
+  const status = card.querySelector(".video-generation-status");
+
+  const prompt =
+    scene.videoPrompt ||
+    scene.description ||
+    scene.action;
+
+  if (!prompt) {
+    alert("This scene has no video prompt.");
     return;
   }
 
-  emptyState.style.display = "none";
+  activeVideoJobs.add(index);
+  button.disabled = true;
+  button.textContent = "Generating...";
+
+  try {
+    status.textContent = "Loading video engine...";
+
+    // Load video engine only when needed.
+    const { generateWanClip } = await import("./video-engine.js");
+
+    const clip = await generateWanClip(
+      prompt,
+      currentFilm.settings?.format || "16:9",
+      message => {
+        status.textContent = message;
+      }
+    );
+
+    if (!clip?.url) {
+      throw new Error("No playable video was returned.");
+    }
+
+    currentFilm.scenes[index].videoClip = clip;
+    currentFilm.updatedAt = new Date().toISOString();
+
+    updateSavedProject();
+    renderScenes(currentFilm.scenes);
+
+  } catch (error) {
+    console.error("Video generation error:", error);
+
+    status.textContent =
+      error.message || "Video generation failed.";
+
+    button.disabled = false;
+    button.textContent = "Try Again";
+
+  } finally {
+    activeVideoJobs.delete(index);
+  }
+});
+
+// =========================================
+// 15. PROJECT LIBRARY
+// =========================================
+
+function renderProjects() {
+  const page = $("projects-page");
+  if (!page) return;
+
+  const emptyState = page.querySelector(".empty-state");
+  let library = $("project-library");
+
+  if (!savedProjects.length) {
+    if (library) library.remove();
+
+    if (emptyState) {
+      emptyState.style.display = "flex";
+    }
+
+    return;
+  }
+
+  if (emptyState) {
+    emptyState.style.display = "none";
+  }
 
   if (!library) {
     library = document.createElement("div");
     library.id = "project-library";
     library.style.display = "grid";
-    library.style.gridTemplateColumns = "repeat(auto-fit, minmax(220px, 1fr))";
+    library.style.gridTemplateColumns =
+      "repeat(auto-fit, minmax(220px, 1fr))";
     library.style.gap = "15px";
-    emptyState.after(library);
+
+    page.appendChild(library);
   }
 
   library.innerHTML = savedProjects.map(project => `
     <article class="character-card">
+
       <strong>${escapeHTML(project.title || "Untitled Film")}</strong>
+
       <p>${escapeHTML(project.logline || "No synopsis available.")}</p>
+
       <p>${escapeHTML(project.settings?.genre || "Film")}</p>
 
-      <button
-        class="secondary-button open-project-button"
-        data-project-id="${escapeHTML(project.id)}"
-        type="button"
-      >Open Project</button>
+      <p>
+        ${project.scenes?.filter(scene => scene.videoClip?.url).length || 0}
+        video clips generated
+      </p>
 
-      <button
-        class="secondary-button delete-project-button"
-        data-project-id="${escapeHTML(project.id)}"
-        type="button"
-      >Delete</button>
+      <button class="secondary-button open-project-button"
+        data-project-id="${escapeHTML(project.id)}" type="button">
+        Open Project
+      </button>
+
+      <button class="secondary-button delete-project-button"
+        data-project-id="${escapeHTML(project.id)}" type="button">
+        Delete
+      </button>
+
     </article>
   `).join("");
 }
 
 // =========================================
-// 15. PROJECT LIBRARY ACTIONS
+// 16. PROJECT ACTIONS
 // =========================================
 
-document.getElementById("projects-page").addEventListener("click", event => {
+$("projects-page").addEventListener("click", event => {
   const openButton = event.target.closest(".open-project-button");
   const deleteButton = event.target.closest(".delete-project-button");
 
@@ -732,13 +716,15 @@ document.getElementById("projects-page").addEventListener("click", event => {
 
     currentFilm = project;
     renderFilm(currentFilm);
+
     resultsSection.hidden = false;
     openPage("studio");
+
     return;
   }
 
   if (deleteButton) {
-    if (!window.confirm("Delete this saved project?")) return;
+    if (!confirm("Delete this saved project?")) return;
 
     savedProjects = savedProjects.filter(
       item => item.id !== deleteButton.dataset.projectId
@@ -750,21 +736,21 @@ document.getElementById("projects-page").addEventListener("click", event => {
 });
 
 // =========================================
-// 16. ACCOUNT PLACEHOLDERS
+// 17. ACCOUNT
 // =========================================
 
-document.getElementById("account-button").addEventListener("click", () => {
+$("account-button").addEventListener("click", () => {
   alert("CINEMORA accounts are coming in the authentication stage.");
 });
 
-document.getElementById("profile-button").addEventListener("click", () => {
+$("profile-button").addEventListener("click", () => {
   alert("Your CINEMORA profile will be available after account setup.");
 });
 
 // =========================================
-// 17. INITIALIZE
+// 18. INITIALIZE
 // =========================================
 
 setPreview("Your next film starts here.", "WAITING");
 
-console.log("CINEMORA application initialized successfully.");
+console.log("CINEMORA application initialized.");
