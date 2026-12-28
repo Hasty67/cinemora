@@ -123,7 +123,7 @@ function setLoading(loading, message = "Creating your film...") {
 // =========================================
 
 async function apiRequest(payload) {
-  const response = await fetch(API_URL, {
+  const response = await fetch(arguments.length > 1 ? arguments[1] : API_URL, {
     method: "POST",
     headers: {
       "Content-Type": "application/json"
@@ -598,18 +598,29 @@ scenesList.addEventListener("click", async event => {
   button.textContent = "Generating...";
 
   try {
-    status.textContent = "Loading video engine...";
+    status.textContent = "Connecting to the secure video engine...";
 
-    // Load video engine only when needed.
-    const { generateWanClip } = await import("./video-engine.js");
+    const format = currentFilm.settings?.format || "16:9";
 
-    const clip = await generateWanClip(
+    const queued = await apiRequest({
+      action: "start",
       prompt,
-      currentFilm.settings?.format || "16:9",
-      message => {
-        status.textContent = message;
-      }
-    );
+      format
+    }, "/api/generate-video");
+
+    if (!queued.eventId) {
+      throw new Error("The video engine did not create a queue job.");
+    }
+
+    status.textContent = "Video queued. Waiting for the Hugging Face GPU...";
+
+    const generated = await apiRequest({
+      action: "poll",
+      eventId: queued.eventId,
+      format
+    }, "/api/generate-video");
+
+    const clip = generated.clip;
 
     if (!clip?.url) {
       throw new Error("No playable video was returned.");
@@ -748,9 +759,3 @@ $("profile-button").addEventListener("click", () => {
 });
 
 // =========================================
-// 18. INITIALIZE
-// =========================================
-
-setPreview("Your next film starts here.", "WAITING");
-
-console.log("CINEMORA application initialized.");
