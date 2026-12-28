@@ -605,6 +605,7 @@ async function generateVideo(body, env) {
 
   const headers = {
     "Content-Type": "application/json",
+    "Authorization": `Bearer ${env.HF_TOKEN}`,
     "X-HF-Authorization": `Bearer ${env.HF_TOKEN}`
   };
 
