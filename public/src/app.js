@@ -122,8 +122,8 @@ function setLoading(loading, message = "Creating your film...") {
 // 5. CLOUDFLARE API
 // =========================================
 
-async function apiRequest(payload) {
-  const response = await fetch(arguments.length > 1 ? arguments[1] : API_URL, {
+async function apiRequest(payload, endpoint = API_URL) {
+  const response = await fetch(endpoint, {
     method: "POST",
     headers: {
       "Content-Type": "application/json"
