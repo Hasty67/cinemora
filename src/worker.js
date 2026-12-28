@@ -580,6 +580,172 @@ ${body.instruction.trim()}
   });
 }
 
+
+// =========================================
+// HUGGING FACE VIDEO GENERATION
+// Browser talks only to this secure Worker route.
+// =========================================
+
+const HF_VIDEO_SPACE =
+  "https://upsampler-wan-2-2-5b-video.hf.space";
+
+function getVideoDimensions(format) {
+  switch (format) {
+    case "9:16": return { height: 768, width: 448 };
+    case "1:1": return { height: 512, width: 512 };
+    case "2.39:1": return { height: 384, width: 896 };
+    default: return { height: 448, width: 768 };
+  }
+}
+
+async function generateVideo(body, env) {
+  if (!env.HF_TOKEN) {
+    throw new Error("Video engine is not configured. Add the HF_TOKEN secret in Cloudflare.");
+  }
+
+  const headers = {
+    "Content-Type": "application/json",
+    "X-HF-Authorization": `Bearer ${env.HF_TOKEN}`
+  };
+
+  if (body.action === "start") {
+    const prompt = String(body.prompt || "").trim();
+
+    if (prompt.length < 5 || prompt.length > 3000) {
+      return json({ error: "Please provide a video prompt between 5 and 3000 characters." }, 400);
+    }
+
+    const dimensions = getVideoDimensions(body.format || "16:9");
+
+    const response = await fetch(
+      `${HF_VIDEO_SPACE}/gradio_api/call/generate_video`,
+      {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          data: [
+            null,
+            prompt,
+            dimensions.height,
+            dimensions.width,
+            "blurry, distorted, low quality, flickering, malformed anatomy",
+            2,
+            0,
+            4,
+            44,
+            true
+          ]
+        }),
+        signal: AbortSignal.timeout(30000)
+      }
+    );
+
+    const raw = await response.text();
+    let result;
+
+    try {
+      result = JSON.parse(raw);
+    } catch {
+      throw new Error("Hugging Face returned an unreadable queue response.");
+    }
+
+    if (!response.ok || !result.event_id) {
+      throw new Error(result.error || result.detail || `Video queue request failed (HTTP ${response.status}).`);
+    }
+
+    return json({
+      success: true,
+      eventId: result.event_id,
+      message: "Your video has joined the generation queue."
+    });
+  }
+
+  if (body.action === "poll") {
+    const eventId = String(body.eventId || "").trim();
+
+    if (!/^[a-zA-Z0-9_-]{5,200}$/.test(eventId)) {
+      return json({ error: "Invalid video job identifier." }, 400);
+    }
+
+    const response = await fetch(
+      `${HF_VIDEO_SPACE}/gradio_api/call/generate_video/${encodeURIComponent(eventId)}`,
+      {
+        method: "GET",
+        headers: {
+          "X-HF-Authorization": `Bearer ${env.HF_TOKEN}`,
+          "Accept": "text/event-stream"
+        },
+        signal: AbortSignal.timeout(240000)
+      }
+    );
+
+    const raw = await response.text();
+
+    if (!response.ok) {
+      throw new Error(`Hugging Face video request failed (HTTP ${response.status}). ${raw.slice(0, 300)}`);
+    }
+
+    let completedData = null;
+    let streamError = null;
+
+    for (const block of raw.split(/\\r?\\n\\r?\\n/)) {
+      const lines = block.split(/\\r?\\n/);
+      const eventLine = lines.find(line => line.startsWith("event:"));
+      const eventName = eventLine ? eventLine.slice(6).trim() : "";
+      const dataText = lines
+        .filter(line => line.startsWith("data:"))
+        .map(line => line.slice(5).trim())
+        .join("\\n");
+
+      if (!dataText) continue;
+
+      if (eventName === "error") {
+        streamError = dataText;
+      }
+
+      if (eventName === "complete") {
+        try {
+          completedData = JSON.parse(dataText);
+        } catch {
+          throw new Error("The video engine returned an invalid completion response.");
+        }
+      }
+    }
+
+    if (streamError) {
+      throw new Error(`Video generation failed: ${streamError}`);
+    }
+
+    if (!Array.isArray(completedData) || !completedData[0]) {
+      throw new Error("The video engine did not return a completed video. Please try again.");
+    }
+
+    const output = completedData[0];
+    const videoFile = output.video || output;
+    let videoUrl = videoFile.url || videoFile.path || null;
+
+    if (videoUrl && videoUrl.startsWith("/")) {
+      videoUrl = `${HF_VIDEO_SPACE}/gradio_api/file=${videoUrl}`;
+    }
+
+    if (!videoUrl) {
+      throw new Error("The video was generated, but Hugging Face did not return a playable file URL.");
+    }
+
+    return json({
+      success: true,
+      clip: {
+        url: videoUrl,
+        seed: completedData[1] ?? null,
+        duration: 2,
+        format: body.format || "16:9"
+      }
+    });
+  }
+
+  return json({ error: "Unknown video action." }, 400);
+}
+
 // =========================================
 // CLOUDFLARE WORKER ROUTER
 // =========================================
@@ -595,7 +761,7 @@ export default {
         }, 405);
       }
 
-      if (url.pathname !== "/api/generate-film") {
+      if (url.pathname !== "/api/generate-film" && url.pathname !== "/api/generate-video") {
         return json({
           error: "API route not found."
         }, 404);
@@ -614,7 +780,7 @@ export default {
           }, 400);
         }
 
-        switch (body.action) {
+        if (url.pathname === "/api/generate-video") {\n          return await generateVideo(body, env);\n        }\n\n        switch (body.action) {
           case "generate-outline":
             return await generateOutline(body, env);
 
