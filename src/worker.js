@@ -689,14 +689,14 @@ async function generateVideo(body, env) {
     let completedData = null;
     let streamError = null;
 
-    for (const block of raw.split(/\\r?\\n\\r?\\n/)) {
-      const lines = block.split(/\\r?\\n/);
+    for (const block of raw.split(/\r?\n\r?\n/)) {
+      const lines = block.split(/\r?\n/);
       const eventLine = lines.find(line => line.startsWith("event:"));
       const eventName = eventLine ? eventLine.slice(6).trim() : "";
       const dataText = lines
         .filter(line => line.startsWith("data:"))
         .map(line => line.slice(5).trim())
-        .join("\\n");
+        .join("\n");
 
       if (!dataText) continue;
 
@@ -781,7 +781,11 @@ export default {
           }, 400);
         }
 
-        if (url.pathname === "/api/generate-video") {\n          return await generateVideo(body, env);\n        }\n\n        switch (body.action) {
+        if (url.pathname === "/api/generate-video") {
+          return await generateVideo(body, env);
+        }
+
+        switch (body.action) {
           case "generate-outline":
             return await generateOutline(body, env);
 
