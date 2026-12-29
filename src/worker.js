@@ -247,18 +247,90 @@ async function callAI(env, system, prompt, maxTokens = 4000) {
     return parseAIJson(text);
 
   } catch (error) {
-    console.error("AI JSON parsing failed:", {
+    console.warn("AI returned malformed JSON. Retrying once:", {
       model,
       error: error.message,
       finish_reason: choice?.finish_reason,
-      usage: result.usage,
-      response_length: text.length,
-      response: text.slice(-1500)
+      response_length: text.length
     });
 
-    throw new Error(
-      "AI generated content but returned invalid or incomplete JSON. Please retry."
-    );
+    // Free models occasionally wrap JSON in commentary or stop mid-object.
+    // Regenerate the same result once with stricter, compact JSON instructions.
+    let retryResponse;
+
+    try {
+      retryResponse = await fetch(OPENROUTER_URL, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${env.OPENROUTER_API_KEY}`,
+          "Content-Type": "application/json",
+          "X-Title": "CINEMORA AI Film Studio"
+        },
+        body: JSON.stringify({
+          model,
+          messages: [
+            {
+              role: "system",
+              content: `${system}
+
+IMPORTANT RETRY INSTRUCTIONS:
+Return one complete, syntactically valid JSON object only.
+Do not use Markdown, code fences, comments, or text outside the JSON.
+Keep the required fields and make the wording concise enough to finish the object.`
+            },
+            {
+              role: "user",
+              content: prompt
+            }
+          ],
+          temperature: 0.2,
+          max_tokens: maxTokens,
+          reasoning: { effort: "none" }
+        }),
+        signal: AbortSignal.timeout(60000)
+      });
+    } catch (retryError) {
+      console.error("AI JSON retry request failed:", retryError);
+      throw new Error("The AI response was incomplete and the retry could not connect. Please try again.");
+    }
+
+    const retryRaw = await retryResponse.text();
+    let retryResult;
+
+    try {
+      retryResult = JSON.parse(retryRaw);
+    } catch {
+      throw new Error("The AI retry returned an unreadable response. Please try again.");
+    }
+
+    if (!retryResponse.ok) {
+      const retryMessage = retryResult.error?.message || "Unknown provider error";
+      throw new Error(`AI retry failed (${retryResponse.status}): ${retryMessage}`);
+    }
+
+    const retryContent = retryResult.choices?.[0]?.message?.content;
+    const retryText = typeof retryContent === "string"
+      ? retryContent.trim()
+      : Array.isArray(retryContent)
+        ? retryContent.map(part => typeof part === "string" ? part : part.text || "").join("").trim()
+        : "";
+
+    if (!retryText) {
+      throw new Error("The AI retry returned an empty response. Please try again.");
+    }
+
+    try {
+      return parseAIJson(retryText);
+    } catch (retryParseError) {
+      console.error("AI JSON retry also failed:", {
+        model,
+        error: retryParseError.message,
+        finish_reason: retryResult.choices?.[0]?.finish_reason,
+        response_length: retryText.length,
+        response: retryText.slice(-1000)
+      });
+      throw new Error("CINEMORA couldn't get a complete story response after two attempts. Please try again, or shorten the story idea.");
+    }
   }
 }
 
