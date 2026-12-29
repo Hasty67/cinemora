@@ -33,6 +33,12 @@ const scenesList = $("scenes-list");
 const sceneCount = $("scene-count");
 
 const saveButton = $("save-project");
+const assembleButton = $("generate-complete-film");
+const renderStatus = $("film-render-status");
+const assembledFilmResult = $("assembled-film-result");
+const assembledFilmVideo = $("assembled-film-video");
+const downloadAssembledFilm = $("download-assembled-film");
+let assembledFilmUrl = null;
 
 // =========================================
 // 2. SECURITY
@@ -647,7 +653,196 @@ scenesList.addEventListener("click", async event => {
 });
 
 // =========================================
-// 15. PROJECT LIBRARY
+// 15. MULTI-SHOT FILM GENERATION + ASSEMBLY
+// =========================================
+
+async function generateSceneVideoClip(scene, format) {
+  const prompt = scene.videoPrompt || scene.description || scene.action;
+  if (!prompt) throw new Error("A scene is missing its video prompt.");
+
+  const queued = await apiRequest({
+    action: "start",
+    prompt,
+    format
+  }, "/api/generate-video");
+
+  if (!queued.eventId) {
+    throw new Error("The video engine did not create a queue job.");
+  }
+
+  const generated = await apiRequest({
+    action: "poll",
+    eventId: queued.eventId,
+    format
+  }, "/api/generate-video");
+
+  if (!generated.clip?.url) {
+    throw new Error("The video engine did not return a playable clip.");
+  }
+
+  return generated.clip;
+}
+
+function getFilmCanvasSize(format) {
+  if (format === "9:16") return { width: 720, height: 1280 };
+  if (format === "1:1") return { width: 720, height: 720 };
+  if (format === "2.39:1") return { width: 1280, height: 536 };
+  return { width: 1280, height: 720 };
+}
+
+async function assembleFilmFromClips(clips, format) {
+  if (!clips.length) throw new Error("Generate at least one video scene first.");
+  if (!("MediaRecorder" in window) || !HTMLCanvasElement.prototype.captureStream) {
+    throw new Error("This browser does not support in-browser film assembly. Try the latest Chrome or Edge.");
+  }
+
+  const size = getFilmCanvasSize(format);
+  const canvas = document.createElement("canvas");
+  canvas.width = size.width;
+  canvas.height = size.height;
+  const context = canvas.getContext("2d", { alpha: false });
+  context.fillStyle = "#000";
+  context.fillRect(0, 0, canvas.width, canvas.height);
+
+  const stream = canvas.captureStream(24);
+  const mimeType = MediaRecorder.isTypeSupported("video/webm;codecs=vp9")
+    ? "video/webm;codecs=vp9"
+    : "video/webm;codecs=vp8";
+  const recorder = new MediaRecorder(stream, { mimeType });
+  const chunks = [];
+
+  recorder.ondataavailable = event => {
+    if (event.data && event.data.size) chunks.push(event.data);
+  };
+
+  const stopped = new Promise((resolve, reject) => {
+    recorder.onstop = () => resolve(new Blob(chunks, { type: "video/webm" }));
+    recorder.onerror = () => reject(new Error("The browser video recorder failed."));
+  });
+
+  function drawVideoFrame(video) {
+    const sourceWidth = video.videoWidth || canvas.width;
+    const sourceHeight = video.videoHeight || canvas.height;
+    const scale = Math.min(canvas.width / sourceWidth, canvas.height / sourceHeight);
+    const width = sourceWidth * scale;
+    const height = sourceHeight * scale;
+    const x = (canvas.width - width) / 2;
+    const y = (canvas.height - height) / 2;
+    context.fillStyle = "#000";
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.drawImage(video, x, y, width, height);
+  }
+
+  recorder.start(500);
+
+  try {
+    for (let index = 0; index < clips.length; index++) {
+      renderStatus.textContent = `Assembling shot ${index + 1} of ${clips.length}...`;
+
+      const video = document.createElement("video");
+      video.crossOrigin = "anonymous";
+      video.muted = true;
+      video.playsInline = true;
+      video.preload = "auto";
+      video.src = clips[index].url;
+
+      await new Promise((resolve, reject) => {
+        video.onloadeddata = resolve;
+        video.onerror = () => reject(new Error("A generated clip could not be loaded for assembly. The video host may block browser access."));
+        video.load();
+      });
+
+      drawVideoFrame(video);
+      await video.play();
+
+      await new Promise((resolve, reject) => {
+        let frameId;
+        const paint = () => {
+          try {
+            drawVideoFrame(video);
+          } catch (error) {
+            cancelAnimationFrame(frameId);
+            reject(new Error("The video host blocked frame access, so this clip cannot be assembled in the browser."));
+            return;
+          }
+          if (video.ended) {
+            cancelAnimationFrame(frameId);
+            resolve();
+          } else {
+            frameId = requestAnimationFrame(paint);
+          }
+        };
+        frameId = requestAnimationFrame(paint);
+        video.onerror = () => reject(new Error("A clip stopped playing during assembly."));
+      });
+
+      video.pause();
+      video.removeAttribute("src");
+      video.load();
+    }
+  } catch (error) {
+    if (recorder.state !== "inactive") recorder.stop();
+    stream.getTracks().forEach(track => track.stop());
+    throw error;
+  }
+
+  recorder.stop();
+  const blob = await stopped;
+  stream.getTracks().forEach(track => track.stop());
+  if (!blob.size) throw new Error("The assembled film was empty. Please retry.");
+  return blob;
+}
+
+assembleButton.addEventListener("click", async () => {
+  if (!currentFilm?.scenes?.length) {
+    alert("Create a screenplay before generating the complete film.");
+    return;
+  }
+
+  assembleButton.disabled = true;
+  assembledFilmResult.hidden = true;
+
+  try {
+    const format = currentFilm.settings?.format || "16:9";
+    const scenes = currentFilm.scenes;
+
+    for (let index = 0; index < scenes.length; index++) {
+      if (scenes[index].videoClip?.url) continue;
+
+      renderStatus.textContent = `Generating shot ${index + 1} of ${scenes.length}. The free video GPU may take a while...`;
+      const clip = await generateSceneVideoClip(scenes[index], format);
+      scenes[index].videoClip = clip;
+      currentFilm.updatedAt = new Date().toISOString();
+      updateSavedProject();
+      renderScenes(currentFilm.scenes);
+    }
+
+    renderStatus.textContent = "All shots generated. Preparing the film timeline...";
+    const clips = scenes.map(scene => scene.videoClip).filter(clip => clip?.url);
+    const blob = await assembleFilmFromClips(clips, format);
+
+    if (assembledFilmUrl) URL.revokeObjectURL(assembledFilmUrl);
+    assembledFilmUrl = URL.createObjectURL(blob);
+    assembledFilmVideo.src = assembledFilmUrl;
+    downloadAssembledFilm.href = assembledFilmUrl;
+    assembledFilmResult.hidden = false;
+
+    const totalSeconds = clips.reduce((sum, clip) => sum + (Number(clip.duration) || 2), 0);
+    renderStatus.textContent = `Film assembled: ${clips.length} shots, approximately ${totalSeconds} seconds. Download your WebM film below.`;
+    assembledFilmResult.scrollIntoView({ behavior: "smooth", block: "center" });
+    updateSavedProject();
+  } catch (error) {
+    console.error("CINEMORA assembly error:", error);
+    renderStatus.textContent = error.message || "Film assembly failed.";
+    alert(error.message || "Film assembly failed.");
+  } finally {
+    assembleButton.disabled = false;
+    assembleButton.textContent = "✦ GENERATE & ASSEMBLE FILM";
+  }
+});
+
+// =========================================
+// 16. PROJECT LIBRARY
 // =========================================
 
 function renderProjects() {
