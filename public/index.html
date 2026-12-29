@@ -244,6 +244,16 @@
             <button class="secondary-button" id="save-project">
               Save Project
             </button>
+            <button class="generate-button" id="generate-complete-film" type="button" style="margin-top:12px;">
+              ✦ GENERATE & ASSEMBLE FILM
+            </button>
+            <p id="film-render-status" role="status" aria-live="polite" style="margin-top:10px;color:#d6ad62;font-size:13px;"></p>
+            <div id="assembled-film-result" hidden style="margin-top:18px;">
+              <h3 style="margin-bottom:10px;">Your assembled film</h3>
+              <video id="assembled-film-video" controls playsinline style="width:100%;max-width:900px;border-radius:14px;background:#000;"></video>
+              <a id="download-assembled-film" class="secondary-button" style="display:inline-flex;margin-top:12px;text-decoration:none;" download="cinemora-film.webm">Download finished film (WebM)</a>
+              <p style="margin-top:8px;color:#92908b;font-size:12px;">The first assembler exports silent WebM. Voice, music, subtitles and MP4 export are planned next.</p>
+            </div>
           </div>
 
           <div class="film-details" id="film-details"></div>
