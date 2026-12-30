@@ -1,3 +1,5 @@
+import { createProviderManager } from "./providers/provider-manager.js";
+
 
 /* =========================================
    CINEMORA — CLOUDFLARE AI FILM ENGINE
@@ -820,12 +822,39 @@ async function generateVideo(body, env) {
 }
 
 // =========================================
+// VIDEO PROVIDER REGISTRY
+// =========================================
+
+// Hugging Face remains the default during Phase 1. Additional providers can
+// be registered here without changing the Studio's existing API contract.
+const providerManager = createProviderManager({
+  defaultVideoProvider: "huggingface",
+  videoProviders: {
+    huggingface: {
+      name: "Hugging Face — Wan 2.2",
+      capabilities: {
+        textToVideo: true,
+        imageToVideo: false,
+        audioGeneration: false,
+        hostedInference: true,
+        pricing: "Free-tier availability and queue times depend on the host."
+      },
+      generate: generateVideo
+    }
+  }
+});
+
+// =========================================
 // CLOUDFLARE WORKER ROUTER
 // =========================================
 
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+
+    if (url.pathname === "/api/providers" && request.method === "GET") {
+      return json(providerManager.getStatus(env));
+    }
 
     if (url.pathname.startsWith("/api/")) {
       if (request.method !== "POST") {
@@ -854,7 +883,7 @@ export default {
         }
 
         if (url.pathname === "/api/generate-video") {
-          return await generateVideo(body, env);
+          return await providerManager.generateVideo(body, env);
         }
 
         switch (body.action) {
