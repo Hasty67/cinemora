@@ -55,7 +55,7 @@ function validateFilmRequest(body) {
   ];
 
   const allowedStyles = [
-    "Cinematic Realism", "Anime", "3D Animation",
+    "Cinematic Realism", "Anime", "3D Animation", "Roblox 3D Animation",
     "Fantasy Cinematic", "Documentary",
     "Vintage Film", "Photorealistic"
   ];
@@ -233,7 +233,7 @@ async function generateOutline(body) {
   const systemInstruction = `
 You are CINEMORA, an expert film director and screenwriter.
 
-Create the foundation for an original film.
+Create the foundation for an original film. When the visual style is Roblox 3D Animation, write for a Roblox-inspired world: blocky 3D avatar characters, simple geometric proportions, expressive faces, recognizable Roblox-like environments and props. Keep every character design and outfit consistent across all scenes. Do not drift into photorealism or anime.
 
 Return valid JSON only.
 
@@ -350,7 +350,7 @@ async function generateScene(body) {
   const systemInstruction = `
 You are CINEMORA's professional screenwriter and cinematographer.
 
-Write exactly ONE complete screenplay scene.
+Write exactly ONE complete screenplay scene. If the visual style is Roblox 3D Animation, make the videoPrompt explicitly describe a Roblox-inspired blocky 3D world, consistent avatar appearance and clothing, geometric environments, clear readable character actions, smooth cinematic camera movement, and stable lighting. Avoid realistic human anatomy and photorealistic rendering.
 
 Return valid JSON only:
 
